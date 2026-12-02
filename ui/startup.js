@@ -11,6 +11,8 @@ export async function prepareAccounts(accounts, lastAccount, openAccount, waitFo
   const proceed = document.getElementById("startup-continue");
   let skipped = !waitForAccount;
   let resolveContinue;
+  let deadlineTimer;
+  let continueTimer;
   const continued = new Promise((resolve) => {
     resolveContinue = resolve;
   });
@@ -57,8 +59,16 @@ export async function prepareAccounts(accounts, lastAccount, openAccount, waitFo
       return;
     }
     const started = Date.now();
+    continueTimer = setTimeout(() => {
+      proceed.hidden = false;
+    }, 5000);
+    const deadline = new Promise((resolve) => {
+      deadlineTimer = setTimeout(resolve, 40000);
+    });
     while (!skipped) {
-      const snapshot = await invoke("account_snapshot");
+      // Neither a stalled native query nor an unknown page may trap the overlay.
+      const snapshot = await Promise.race([invoke("account_snapshot"), continued, deadline]);
+      if (!snapshot) break;
       const health = snapshot.accounts?.[priority.id];
       if (["chats", "qr-code"].includes(health?.readiness)) break;
       const elapsed = Date.now() - started;
@@ -81,6 +91,8 @@ export async function prepareAccounts(accounts, lastAccount, openAccount, waitFo
     }
     await openAccount(priority.id);
   } finally {
+    clearTimeout(deadlineTimer);
+    clearTimeout(continueTimer);
     proceed.hidden = true;
     proceed.removeEventListener("click", skip);
     hideLoading();

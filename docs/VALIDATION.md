@@ -536,6 +536,12 @@ Local validation on 2026-11-26 passed 71 Rust tests (four host-dependent tests i
 
 Real WhatsApp markup and network behavior still need acceptance on the supported desktops. If its structural selectors change, the app removes its loading overlay after 40 seconds so the channel remains accessible. Load errors still require explicit recovery. Neither fallback infers authentication or weakens origin/sandbox policy.
 
+The probe deadline and Continue anyway action also release the startup wait when
+an account-state request never resolves. The continue control appears after five
+seconds independently of those requests. Browser regressions cover a ready chat
+session, a stalled request with manual continuation and a stalled request reaching
+the deadline. These scenarios use synthetic account state, not live WhatsApp.
+
 
 ## Session persistence regression
 

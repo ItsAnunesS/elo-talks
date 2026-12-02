@@ -209,7 +209,10 @@ const http = require("node:http"),
             )
               throw Error("Synthetic background failure");
             if (cmd === "account_avatar") return window.testAvatars?.[args.id] || null;
-            if (cmd === "account_snapshot") return structuredClone(window.testAccountStatus);
+            if (cmd === "account_snapshot") {
+              if (window.testHoldSnapshot) return new Promise(() => {});
+              return structuredClone(window.testAccountStatus);
+            }
             if (cmd === "diagnostics")
               return {
                 version: "0.1.0",
@@ -1189,6 +1192,31 @@ const http = require("node:http"),
     await page.locator('#account-list [data-account-id="b"].selected').waitFor();
     assert.equal(await page.locator("#startup-screen").isVisible(), false);
     assert.equal(await page.evaluate(() => window.testAccountStatus.accounts.a.page), "loading");
+    await page.reload();
+    await page.locator("#startup-screen:not([hidden])").waitFor();
+    await page.evaluate(() => {
+      window.testAccountStatus.accounts.b.readiness = "chats";
+    });
+    await page.locator('#account-list [data-account-id="b"].selected').waitFor();
+    assert.equal(await page.locator("#startup-screen").isVisible(), false);
+    for (const manual of [true, false]) {
+      await page.reload();
+      await page.locator("#startup-screen:not([hidden])").waitFor();
+      await page.evaluate(() => {
+        window.testHoldSnapshot = true;
+      });
+      const queries = await page.evaluate(
+        () => window.testRequests.filter((r) => r.cmd === "account_snapshot").length,
+      );
+      await page.waitForFunction(
+        (count) => window.testRequests.filter((r) => r.cmd === "account_snapshot").length > count,
+        queries,
+      );
+      await page.clock.fastForward(manual ? 6000 : 41000);
+      if (manual) await page.getByRole("button", { name: "Continue anyway" }).click();
+      await page.locator('#account-list [data-account-id="b"].selected').waitFor();
+      assert.equal(await page.locator("#startup-screen").isVisible(), false);
+    }
     await page.reload();
     await page.getByRole("button", { name: "Continue anyway" }).click();
     await page.locator('#account-list [data-account-id="b"].selected').waitFor();
