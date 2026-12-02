@@ -32,7 +32,17 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["class", "style", "hidden", "aria-hidden"],
+    attributeFilter: [
+      "class",
+      "style",
+      "hidden",
+      "aria-hidden",
+      "id",
+      "role",
+      "contenteditable",
+      "data-testid",
+      "data-ref",
+    ],
   });
   addEventListener("resize", schedule);
   addEventListener("pageshow", schedule);

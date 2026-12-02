@@ -542,6 +542,14 @@ seconds independently of those requests. Browser regressions cover a ready chat
 session, a stalled request with manual continuation and a stalled request reaching
 the deadline. These scenarios use synthetic account state, not live WhatsApp.
 
+Structural readiness also accepts a visible conversation header and editable
+message composer inside `#main` when `#pane-side` is hidden or absent. Synthetic
+browser coverage rejects covered conversations, non-editable composers and
+composers outside that conversation. The shell uses chat/QR readiness even while
+page resources are loading, preserves explicit failure labels and shows neutral
+loaded-page guidance when the page is ready but its layout is unrecognized.
+Real WhatsApp layout compatibility still requires acceptance.
+
 
 ## Session persistence regression
 

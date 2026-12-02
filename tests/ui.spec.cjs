@@ -1199,6 +1199,26 @@ const http = require("node:http"),
     });
     await page.locator('#account-list [data-account-id="b"].selected').waitFor();
     assert.equal(await page.locator("#startup-screen").isVisible(), false);
+    for (const [pageState, readiness, label, statusHidden] of [
+      ["loading", "chats", "", true],
+      ["loading", "qr-code", "Scan QR code", false],
+      ["ready", "preparing", "Page loaded · sign in if needed", true],
+      ["loading", "preparing", "Loading WhatsApp…", false],
+      ["tls-failed", "chats", "Secure connection failed", false],
+    ]) {
+      await page.evaluate(
+        ({ pageState, readiness }) => {
+          window.testAccountStatus.accounts.b = { page: pageState, readiness };
+          window.testListeners["account-state"]({ payload: window.testAccountStatus });
+        },
+        { pageState, readiness },
+      );
+      assert.equal(await page.locator("#account-page-status").textContent(), label);
+      assert.equal(
+        await page.locator('#account-list [data-account-id="b"] .account-health').isHidden(),
+        statusHidden,
+      );
+    }
     for (const manual of [true, false]) {
       await page.reload();
       await page.locator("#startup-screen:not([hidden])").waitFor();
@@ -1485,6 +1505,27 @@ const http = require("node:http"),
       document.body.append(splash);
     });
     assert.equal(await readinessPage.evaluate(readinessScript), 0);
+    for (const sidebar of ['<div id="pane-side" hidden></div>', ""]) {
+      await readinessPage.setContent(
+        `<body>${sidebar}<main id="main"><header style="height:40px">Synthetic contact</header><footer><div contenteditable="true" role="textbox" style="height:40px"></div></footer></main></body>`,
+      );
+      assert.equal(await readinessPage.evaluate(readinessScript), 1);
+      await readinessPage.evaluate(() => {
+        document.querySelector('[contenteditable="true"]').setAttribute("contenteditable", "false");
+      });
+      assert.equal(await readinessPage.evaluate(readinessScript), 0);
+      await readinessPage.evaluate(() => {
+        document.querySelector('[contenteditable="false"]').setAttribute("contenteditable", "true");
+        const splash = document.createElement("div");
+        splash.style.cssText = "position:fixed;inset:0;z-index:999;background:white";
+        document.body.append(splash);
+      });
+      assert.equal(await readinessPage.evaluate(readinessScript), 0);
+    }
+    await readinessPage.setContent(
+      '<body><main id="main"><header>Synthetic contact</header></main><footer><div contenteditable="true" role="textbox"></div></footer></body>',
+    );
+    assert.equal(await readinessPage.evaluate(readinessScript), 0);
     const readinessWatch = fs
       .readFileSync(path.resolve(__dirname, "../src-tauri/src/readiness_watch.js"), "utf8")
       .replace("__READINESS_QUERY__", readinessScript);
@@ -1572,13 +1613,33 @@ const http = require("node:http"),
     await readinessPage.waitForTimeout(300);
     assert.equal(await readinessPage.evaluate(() => window.readinessUpdates.length), reported);
     await readinessPage.evaluate(() => {
+      document.body.innerHTML =
+        '<div id="pane-side" hidden></div><main id="main"><header style="height:40px">Synthetic contact</header><footer><div contenteditable="true" role="textbox" style="height:40px"></div></footer></main>';
+    });
+    await readinessPage.waitForTimeout(300);
+    assert.equal(await readinessPage.evaluate(() => window.readinessUpdates.length), reported);
+    await readinessPage.evaluate(() => {
+      document.querySelector("[contenteditable]").setAttribute("contenteditable", "false");
+    });
+    await readinessPage.waitForFunction(() => window.readinessUpdates.at(-1) === "0");
+    await readinessPage.evaluate(() => {
+      document.querySelector("[contenteditable]").setAttribute("contenteditable", "true");
+    });
+    await readinessPage.waitForFunction(() => window.readinessUpdates.at(-1) === "1");
+    await readinessPage.evaluate(() => {
       const login = document.createElement("div");
       login.dataset.testid = "qrcode";
       login.append(document.createElement("canvas"));
       document.body.replaceChildren(login);
     });
     await readinessPage.waitForFunction(() => window.readinessUpdates.at(-1) === "2");
-    assert.deepEqual(await readinessPage.evaluate(() => window.readinessUpdates), ["2", "1", "2"]);
+    assert.deepEqual(await readinessPage.evaluate(() => window.readinessUpdates), [
+      "2",
+      "1",
+      "0",
+      "1",
+      "2",
+    ]);
     const avatarScript = fs.readFileSync(
       path.resolve(__dirname, "../src-tauri/src/avatar.js"),
       "utf8",

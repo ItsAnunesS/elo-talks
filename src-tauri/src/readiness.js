@@ -11,6 +11,9 @@
     return !!top && owner.contains(top);
   };
   if (visible(document.querySelector('#pane-side'))) return 1;
+  // The chat list can be hidden while an open conversation remains usable.
+  if (visible(document.querySelector('#main header')) &&
+      visible(document.querySelector('#main footer [contenteditable="true"][role="textbox"]'))) return 1;
   for (const selector of ['[data-ref]', '[data-testid="qrcode"]']) {
     const marker = document.querySelector(selector);
     if (!marker) continue;

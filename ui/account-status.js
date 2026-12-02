@@ -11,10 +11,15 @@ const labels = {
   "sandbox-unavailable": "Security sandbox unavailable",
 };
 function healthLabel(health) {
+  if (!needsAttention(health)) {
+    if (health?.readiness === "qr-code") return "Scan QR code to connect";
+    if (health?.readiness === "chats") return "Open WhatsApp →";
+  }
   if (health?.page !== "ready") return labels[health?.page] || "Preparing WhatsApp…";
-  if (health.readiness === "qr-code") return "Scan QR code to connect";
-  if (health.readiness === "chats") return "Open WhatsApp →";
   return "Open WhatsApp · sign in if needed";
+}
+function isUsable(health) {
+  return !needsAttention(health) && ["chats", "qr-code"].includes(health?.readiness);
 }
 function needsAttention(health) {
   return !!health?.page && !["loading", "ready"].includes(health.page);
@@ -87,7 +92,8 @@ export function updateAccountStatus(next, selected, groups, workspaceId) {
     indicator.setAttribute("aria-label", "Notifications muted");
     setText(status, healthLabel(health));
     status.title = status.textContent;
-    status.hidden = health?.page === "ready" && health?.readiness !== "qr-code";
+    status.hidden =
+      (health?.page === "ready" || isUsable(health)) && health?.readiness !== "qr-code";
     element.querySelector(".account-name").title = status.textContent;
   }
   let attention = 0,
@@ -100,7 +106,7 @@ export function updateAccountStatus(next, selected, groups, workspaceId) {
     card.title = healthLabel(health);
     setBadge(card, counter(health));
     if (failed) attention++;
-    else if (!health || health.page === "loading") preparing++;
+    else if (!health || (health.page === "loading" && !isUsable(health))) preparing++;
   }
   const summary = getElement("workspace-health");
   setText(
@@ -121,12 +127,12 @@ export function updateAccountStatus(next, selected, groups, workspaceId) {
   setText(
     getElement("account-page-status"),
     selected
-      ? health?.page === "ready"
+      ? health?.page === "ready" || isUsable(health)
         ? health?.readiness === "qr-code"
           ? "Scan QR code"
           : health?.readiness === "chats"
             ? ""
-            : "Opening WhatsApp…"
+            : labels.ready
         : labels[health?.page] || "Opening account…"
       : "Vault open",
   );
