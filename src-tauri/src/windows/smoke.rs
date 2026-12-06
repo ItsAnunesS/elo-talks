@@ -3,7 +3,8 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -30,6 +31,7 @@ fn contains_plaintext(directory: &Path, needle: &[u8]) -> Result<bool> {
     Ok(false)
 }
 fn vault(base: &Path, runtime: &Path) -> Result<()> {
+    eprintln!("Synthetic Windows stage: vault creation and busy-handle recovery");
     let mut vault = crate::vault::Vault::new(base.to_owned(), runtime)?;
     vault.create("synthetic test password 4381")?;
     let needle = b"synthetic-private-session-4381";
@@ -48,14 +50,31 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
     );
     drop(opened);
     // Exercise the real CEF shell with its cache and temporary files inside the mount.
-    let previous_temporary = std::env::var_os("TEMP").context("Synthetic TEMP missing")?;
-    let previous_tmp = std::env::var_os("TMP").context("Synthetic TMP missing")?;
-    std::env::set_var("TEMP", &browser_temporary);
-    std::env::set_var("TMP", &browser_temporary);
-    let shell_result = shell(&vault.mount, runtime);
-    std::env::set_var("TEMP", previous_temporary);
-    std::env::set_var("TMP", previous_tmp);
-    shell_result?;
+    eprintln!("Synthetic Windows stage: browser subprocess inside mounted vault");
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .arg("mounted-shell")
+        .arg(base.parent().context("Synthetic root unavailable")?)
+        .env("TEMP", &browser_temporary)
+        .env("TMP", &browser_temporary);
+    let mut child = crate::platform::spawn(&mut command)?;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            crate::platform::finish_job(child.id());
+            ensure!(
+                status.success(),
+                "Mounted synthetic browser subprocess failed"
+            );
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = crate::process_shutdown::stop(&mut child, Duration::from_secs(5));
+            anyhow::bail!("Mounted synthetic browser subprocess did not exit normally");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    eprintln!("Synthetic Windows stage: normal unmount after browser exit");
     crate::account_profiles::cleanup_process_links(&vault.mount)?;
     vault.unmount()?;
     ensure!(!vault.mounted()?, "Vault remained mounted");
@@ -63,6 +82,7 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         !contains_plaintext(&base.join("cipher"), needle)?,
         "Plaintext escaped the encrypted filesystem"
     );
+    eprintln!("Synthetic Windows stage: remount persistence");
     vault.unlock("password", "synthetic test password 4381", "")?;
     ensure!(
         std::fs::read(vault.mount.join("session.txt"))? == needle,
@@ -74,6 +94,7 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         .context("Synthetic root unavailable")?
         .join("snapshot.elobackup");
     let cancel = Arc::new(AtomicBool::new(false));
+    eprintln!("Synthetic Windows stage: encrypted backup export and restore");
     crate::backup::export(
         base,
         &destination,
@@ -97,6 +118,7 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         "Encrypted backup did not restore the session"
     );
     vault.unmount()?;
+    eprintln!("PASS: encrypted vault, busy-handle recovery, sandboxed browser, remount and backup restore");
     Ok(())
 }
 fn shell(profile: &Path, runtime: &Path) -> Result<()> {
@@ -190,6 +212,30 @@ pub fn run() -> Result<()> {
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
         "Windows acceptance must run on a disposable CI runner"
     );
+    if std::env::args().nth(1).as_deref() == Some("mounted-shell") {
+        let root = PathBuf::from(
+            std::env::args_os()
+                .nth(2)
+                .context("Synthetic root missing")?,
+        );
+        ensure!(
+            root.is_absolute()
+                && root
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("elo-windows-synthetic-"))
+                && std::env::var_os("LOCALAPPDATA").map(PathBuf::from) == Some(root.join("local"))
+                && std::env::var_os("APPDATA").map(PathBuf::from) == Some(root.join("appdata")),
+            "Mounted browser fixture requires its isolated synthetic environment"
+        );
+        let runtime = root.join("runtime");
+        let profile = runtime.join("vault");
+        ensure!(
+            crate::windows::vault::mounted(&profile)?,
+            "Synthetic vault is not mounted"
+        );
+        return shell(&profile, &runtime);
+    }
     let directory = tempfile::Builder::new()
         .prefix("elo-windows-synthetic-")
         .tempdir()?;

@@ -34,7 +34,7 @@ pub unsafe extern "C" fn RunWinMain(
     match windows_smoke::run() {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("Windows synthetic smoke failed: {error}");
+            eprintln!("Windows synthetic smoke failed: {error:#}");
             1
         }
     }
