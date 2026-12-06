@@ -139,9 +139,15 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                 let started = Instant::now();
                 loop {
                     let (reply, result) = std::sync::mpsc::sync_channel(1);
-                    view.eval_with_callback("({initialized:document.querySelector('#startup-screen')?.hidden === true && document.querySelector('#lock-screen')?.hidden === false && !document.querySelector('#unlock-error')?.textContent && !document.body.classList.contains('booting'),ready:document.readyState,origin:location.origin,desktop:!!window.__TAURI__,booting:document.body.classList.contains('booting'),startupHidden:document.querySelector('#startup-screen')?.hidden,lockHidden:document.querySelector('#lock-screen')?.hidden,error:document.querySelector('#unlock-error')?.textContent?.slice(0,256)})", move |value| { let _ = reply.try_send(value); })?;
+                    view.eval_with_callback("({initialized:document.querySelector('#startup-screen')?.hidden === true && document.querySelector('#lock-screen')?.hidden === false && !document.querySelector('#unlock-error')?.textContent && !document.body.classList.contains('booting'),ready:document.readyState,origin:location.origin,desktop:!!window.__TAURI__,booting:document.body?.classList.contains('booting'),startupHidden:document.querySelector('#startup-screen')?.hidden,lockHidden:document.querySelector('#lock-screen')?.hidden,error:document.querySelector('#unlock-error')?.textContent?.slice(0,256)})", move |value| { let _ = reply.try_send(value); })?;
                     let value = result.recv_timeout(Duration::from_secs(3))?;
-                    let state: Value = serde_json::from_str(&value)?;
+                    // CEF can reject evaluation before its first document is ready.
+                    // Keep the same bounded readiness requirement for that state.
+                    let state: Value = if value.is_empty() {
+                        json!({"evaluation":"not ready"})
+                    } else {
+                        serde_json::from_str(&value)?
+                    };
                     if state["initialized"] == true {
                         break;
                     }
