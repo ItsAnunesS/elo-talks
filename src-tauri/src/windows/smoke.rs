@@ -107,14 +107,21 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                         "status" => {
                             json!({"created":false,"unlocked":false,"accounts":[],"keys":[],"pin":false,"idleMinutes":0,"version":env!("CARGO_PKG_VERSION")})
                         }
-                        "update.status" => {
+                        "update.startup" | "update.status" => {
                             json!({"phase":"current","canCheck":false,"currentVersion":env!("CARGO_PKG_VERSION")})
                         }
                         "update.preferences" => json!({"intervalMinutes":5}),
                         "notification.preferences" => {
                             json!({"detail":"private","senderPhoto":false,"doNotDisturb":false,"mutedAccounts":[]})
                         }
-                        _ => Value::Null,
+                        "activity" => Value::Null,
+                        _ => {
+                            let _ = crate::ipc::send_frame(
+                                &mut socket,
+                                br#"{"error":"Unexpected synthetic controller operation"}"#,
+                            );
+                            continue;
+                        }
                     };
                     let _ = crate::ipc::send_frame(
                         &mut socket,
@@ -142,7 +149,7 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                     }
                     ensure!(
                         started.elapsed() < Duration::from_secs(30),
-                        "Synthetic shell did not initialize"
+                        "Synthetic shell did not initialize after the controller startup response"
                     );
                     std::thread::sleep(Duration::from_millis(100));
                 }
