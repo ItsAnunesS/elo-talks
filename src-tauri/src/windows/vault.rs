@@ -108,15 +108,18 @@ fn listed(mount: &Path) -> Result<bool> {
             .is_some_and(|suffix| suffix.starts_with(' '))
     }))
 }
-pub fn mounted(mount: &Path) -> Result<bool> {
+fn is_mount_point(mount: &Path) -> Result<bool> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    Ok(std::fs::symlink_metadata(mount)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+pub fn mounted(mount: &Path) -> Result<bool> {
     let marker = record(mount);
-    let reparse = || -> Result<bool> {
-        Ok(std::fs::symlink_metadata(mount)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-    };
     if !marker.try_exists()? {
-        ensure!(!reparse()?, "A residual encrypted mount requires recovery");
+        ensure!(
+            !is_mount_point(mount)?,
+            "A residual encrypted mount requires recovery"
+        );
         return Ok(false);
     }
     let host: Host = crate::storage::read(&marker)?;
@@ -127,7 +130,7 @@ pub fn mounted(mount: &Path) -> Result<bool> {
         ),
         Err(_) => {
             ensure!(
-                !reparse()?,
+                !is_mount_point(mount)?,
                 "The encrypted filesystem host was lost; closure recovery is required"
             );
             std::fs::remove_file(marker)?;
@@ -137,6 +140,11 @@ pub fn mounted(mount: &Path) -> Result<bool> {
     if !host.mounted {
         return Ok(false);
     }
+    // The worker closes the host as soon as the mount disappears. Do not query
+    // that disappearing IPC endpoint after the kernel already confirms closure.
+    if !is_mount_point(mount)? {
+        return Ok(false);
+    }
     listed(mount)
 }
 pub fn unmount(mount: &Path) -> Result<bool> {
@@ -144,7 +152,7 @@ pub fn unmount(mount: &Path) -> Result<bool> {
         return Ok(true);
     }
     control(mount, &["--unmount".into(), mount.as_os_str().into()], None)?;
-    Ok(!listed(mount)?)
+    Ok(!is_mount_point(mount)?)
 }
 pub fn command(cipher: &Path, mount: &Path, master: &[u8], init: bool) -> Result<Child> {
     ensure!(master.len() == 32, "Invalid vault key");
