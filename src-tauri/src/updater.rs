@@ -222,7 +222,11 @@ impl Updater {
         let helper = self.helper.clone();
         let mut command = Command::new(helper);
         #[cfg(windows)]
-        command.env("ELO_UPDATE_PARENT_PID", std::process::id().to_string());
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+            command.env("ELO_UPDATE_PARENT_PID", std::process::id().to_string());
+        }
         command.arg(operation).arg(env!("CARGO_PKG_VERSION"));
         let phase = match operation {
             "check" => {

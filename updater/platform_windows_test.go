@@ -20,9 +20,15 @@ func assertPrivateProgress(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// SDDL can encode the current SID with a well-known alias, such as LA.
+	userAccess, err := windows.SecurityDescriptorFromString("D:(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedUser := strings.TrimPrefix(userAccess.String(), "D:")
 	control, _, err := descriptor.Control()
 	access := descriptor.String()
-	if err != nil || control&windows.SE_DACL_PROTECTED == 0 || strings.Count(access, "(") != 2 || !strings.Contains(access, "(A;;FA;;;"+user.User.Sid.String()+")") || !strings.Contains(access, "(A;;FA;;;SY)") {
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 || strings.Count(access, "(") != 2 || !strings.Contains(access, expectedUser) || !strings.Contains(access, "(A;;FA;;;SY)") {
 		t.Fatal("Progress must allow only this user and System", access, err)
 	}
 }

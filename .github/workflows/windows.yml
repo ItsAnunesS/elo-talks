@@ -34,7 +34,7 @@ jobs:
         run: rustup show
       - name: Cache pinned downloads and compiled dependencies
         id: windows-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -83,8 +83,8 @@ jobs:
             target/windows-installers/*.wxs
             target/windows-installers/*.log
           if-no-files-found: ignore
-      - name: Retain verified build inputs after failed checks
-        if: failure() && steps.windows-cache.outputs.cache-hit != 'true'
+      - name: Retain verified build inputs
+        if: always() && steps.windows-cache.outputs.cache-hit != 'true' && steps.windows-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

@@ -35,14 +35,15 @@ fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
     }
     None
 }
-fn answer(app: &tauri::AppHandle, allow: bool) {
-    let label = if allow { "Allow" } else { "Don't allow" };
+fn wait_for_dialog_button(app: &tauri::AppHandle, label: &'static str, click: bool) {
     fixture::wait_for(|| {
         let (tx, rx) = mpsc::sync_channel(1);
         app.run_on_main_thread(move || {
             for window in gtk::Window::list_toplevels() {
                 if let Some(button) = find_button(&window, label) {
-                    button.emit_clicked();
+                    if click {
+                        button.emit_clicked();
+                    }
                     tx.send(true).unwrap();
                     return;
                 }
@@ -52,6 +53,9 @@ fn answer(app: &tauri::AppHandle, allow: bool) {
         .unwrap();
         rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap()
     });
+}
+fn answer(app: &tauri::AppHandle, allow: bool) {
+    wait_for_dialog_button(app, if allow { "Allow" } else { "Don't allow" }, true);
 }
 fn request(view: &tauri::Webview, video: bool) {
     fixture::evaluate(view, &format!("window.result='pending';navigator.mediaDevices.getUserMedia({{audio:{},video:{}}}).then(s=>{{window.stream=s;window.result='allowed'}}).catch(e=>window.result=e.name);true", !video, video));
@@ -145,6 +149,7 @@ fn main() {
                         fixture::evaluate(view, "document.title") == "Synthetic media"
                     });
                 }
+                eprintln!("media stage: microphone consent");
                 request(first, false);
                 answer(&app, true);
                 fixture::wait_for(|| fixture::evaluate(first, "window.result") == "allowed");
@@ -156,23 +161,30 @@ fn main() {
                     two.snapshot().microphone,
                     account_permissions::Decision::Ask
                 );
+                eprintln!("media stage: camera denial");
                 request(first, true);
                 answer(&app, false);
                 fixture::wait_for(|| {
                     fixture::evaluate(first, "window.result") == "NotAllowedError"
                 });
                 assert_eq!(one.snapshot().camera, account_permissions::Decision::Block);
+                eprintln!("media stage: microphone revocation");
                 reset(first, &one, "microphone", true);
                 request(first, false);
                 fixture::wait_for(|| {
                     fixture::evaluate(first, "window.result") == "NotAllowedError"
                 });
+                eprintln!("media stage: camera re-prompt");
                 reset(first, &one, "camera", false);
                 request(first, true);
                 answer(&app, true);
                 fixture::wait_for(|| fixture::evaluate(first, "window.result") == "allowed");
                 // A prompt belonging to an old document cannot grant a new document.
+                eprintln!("media stage: stale-document rejection");
                 request(second, false);
+                // getUserMedia queues consent asynchronously. Navigate only once the old
+                // document really owns a dialog, so this tests revocation of a pending grant.
+                wait_for_dialog_button(&app, "Allow", false);
                 second
                     .navigate("https://example.invalid/".parse().unwrap())
                     .unwrap();
