@@ -2,7 +2,7 @@ use crate::platform::PrivateOpenOptions;
 use crate::{
     account_runtime::NotificationPreferences,
     backup,
-    ipc::{receive_frame, send_frame, Request},
+    ipc::{receive_frame, send_response, Request},
     server_sync, storage,
     vault::Vault,
     workspaces::Catalog,
@@ -815,7 +815,7 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
                     Ok(v) => json!({"result":v}),
                     Err(e) => json!({"error":e.to_string()}),
                 };
-                let _ = send_frame(&mut socket, &serde_json::to_vec(&response)?);
+                let _ = send_response(&mut socket, &response);
                 if success {
                     match r.op.as_str() {
                         "launcher.continue" => {

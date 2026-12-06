@@ -1,6 +1,8 @@
 //! Isolated GTK bootstrap smoke test with synthetic IPC only. Run under Xvfb.
 #[path = "../src/desktop_identity.rs"]
 mod desktop_identity;
+// The fixture's synthetic Unix server does not use the native response adapter.
+#[allow(dead_code)]
 #[path = "../src/ipc.rs"]
 mod ipc;
 #[path = "../src/launcher.rs"]

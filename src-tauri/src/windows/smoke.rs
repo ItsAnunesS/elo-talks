@@ -116,17 +116,14 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                         }
                         "activity" => Value::Null,
                         _ => {
-                            let _ = crate::ipc::send_frame(
+                            let _ = crate::ipc::send_response(
                                 &mut socket,
-                                br#"{"error":"Unexpected synthetic controller operation"}"#,
+                                &json!({"error":"Unexpected synthetic controller operation"}),
                             );
                             continue;
                         }
                     };
-                    let _ = crate::ipc::send_frame(
-                        &mut socket,
-                        json!({"result":value}).to_string().as_bytes(),
-                    );
+                    let _ = crate::ipc::send_response(&mut socket, &json!({"result":value}));
                 }
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -142,14 +139,15 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                 let started = Instant::now();
                 loop {
                     let (reply, result) = std::sync::mpsc::sync_channel(1);
-                    view.eval_with_callback("document.querySelector('#startup-screen')?.hidden === true && document.querySelector('#lock-screen')?.hidden === false && !document.querySelector('#unlock-error')?.textContent && !document.body.classList.contains('booting')", move |value| { let _ = reply.try_send(value); })?;
+                    view.eval_with_callback("({initialized:document.querySelector('#startup-screen')?.hidden === true && document.querySelector('#lock-screen')?.hidden === false && !document.querySelector('#unlock-error')?.textContent && !document.body.classList.contains('booting'),ready:document.readyState,origin:location.origin,desktop:!!window.__TAURI__,booting:document.body.classList.contains('booting'),startupHidden:document.querySelector('#startup-screen')?.hidden,lockHidden:document.querySelector('#lock-screen')?.hidden,error:document.querySelector('#unlock-error')?.textContent?.slice(0,256)})", move |value| { let _ = reply.try_send(value); })?;
                     let value = result.recv_timeout(Duration::from_secs(3))?;
-                    if serde_json::from_str::<Value>(&value)? == true {
+                    let state: Value = serde_json::from_str(&value)?;
+                    if state["initialized"] == true {
                         break;
                     }
                     ensure!(
                         started.elapsed() < Duration::from_secs(30),
-                        "Synthetic shell did not initialize after the controller startup response"
+                        "Synthetic shell did not initialize: {state}"
                     );
                     std::thread::sleep(Duration::from_millis(100));
                 }

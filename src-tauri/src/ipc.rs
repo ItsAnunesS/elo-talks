@@ -28,7 +28,10 @@ pub fn rpc(runtime: &Path, request: Request) -> Result<Value> {
     socket.set_read_timeout(Some(Duration::from_secs(90)))?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     send_frame(&mut socket, &Zeroizing::new(serde_json::to_vec(&request)?))?;
-    let mut reply: Value = serde_json::from_slice(&receive_frame(&mut socket)?)?;
+    let bytes = receive_frame(&mut socket)?;
+    #[cfg(windows)]
+    socket.acknowledge_response()?;
+    let mut reply: Value = serde_json::from_slice(&bytes)?;
     if let Some(e) = reply.get("error").and_then(Value::as_str) {
         return Err(anyhow!(e.to_string()));
     }
@@ -36,6 +39,12 @@ pub fn rpc(runtime: &Path, request: Request) -> Result<Value> {
         .get_mut("result")
         .map(Value::take)
         .context("Invalid controller response")
+}
+pub fn send_response(socket: &mut crate::platform::Socket, response: &Value) -> Result<()> {
+    send_frame(socket, &Zeroizing::new(serde_json::to_vec(response)?))?;
+    #[cfg(windows)]
+    socket.wait_for_response_receipt()?;
+    Ok(())
 }
 pub fn send_frame(socket: &mut impl Write, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= MAX_RPC_FRAME_BYTES, "Request too large");

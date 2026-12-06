@@ -104,6 +104,19 @@ impl Socket {
             timeout.ok_or_else(|| io::Error::other("A finite timeout is required"))?;
         Ok(())
     }
+    pub fn acknowledge_response(&mut self) -> io::Result<()> {
+        self.write_all(&[0x06])
+    }
+    pub fn wait_for_response_receipt(&mut self) -> io::Result<()> {
+        // DisconnectNamedPipe discards unread replies. A bounded receipt avoids
+        // both that data loss and FlushFileBuffers' unbounded client wait.
+        let mut receipt = [0];
+        self.read_exact(&mut receipt)?;
+        if receipt != [0x06] {
+            return Err(io::Error::other("Invalid controller response receipt"));
+        }
+        Ok(())
+    }
     pub fn peer_allowed(&self, expected: Option<u32>) -> Result<bool> {
         let mut pid = 0;
         if unsafe { GetNamedPipeClientProcessId(self.handle.0, &mut pid) } == 0 {
@@ -354,6 +367,53 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn framed_reply_survives_a_delayed_client_read() {
+        let root = tempfile::tempdir().unwrap();
+        crate::storage::private_dir(root.path()).unwrap();
+        let listener = Listener::bind(root.path()).unwrap();
+        let directory = root.path().to_owned();
+        let client = std::thread::spawn(move || {
+            let mut socket = Socket::connect(&directory).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let reply = crate::ipc::receive_frame(&mut socket).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&reply).unwrap()["result"],
+                "synthetic reply"
+            );
+            socket.acknowledge_response().unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut socket = loop {
+            if let Ok(socket) = listener.accept() {
+                break socket;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        crate::ipc::send_response(
+            &mut socket,
+            &serde_json::json!({"result":"synthetic reply"}),
+        )
+        .unwrap();
+        drop(socket);
+        client.join().unwrap();
+    }
+    #[test]
+    fn response_receipt_cannot_block_the_controller_indefinitely() {
+        let root = tempfile::tempdir().unwrap();
+        crate::storage::private_dir(root.path()).unwrap();
+        let listener = Listener::bind(root.path()).unwrap();
+        let _client = Socket::connect(root.path()).unwrap();
+        let mut socket = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(40)))
+            .unwrap();
+        assert_eq!(
+            socket.wait_for_response_receipt().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
     #[test]
     fn private_pipe_binds_the_controller_pid_and_bounds_reads() {
         let root = tempfile::tempdir().unwrap();
