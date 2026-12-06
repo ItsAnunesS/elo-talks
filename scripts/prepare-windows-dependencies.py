@@ -110,6 +110,15 @@ def replace_once(path, old, new):
 
 
 def isolate_helper(source):
+    # This file uses a legacy copyright byte; preserve its original encoding.
+    folder_dialog = source / "cppcryptfs/ui/FolderDialog.cpp"
+    original = folder_dialog.read_bytes()
+    explicit_resource = b'#include "../resource.h"'
+    if explicit_resource not in original:
+        resource = b'#include "resource.h"'
+        if original.count(resource) != 1:
+            raise RuntimeError("Upstream folder-dialog resource include changed")
+        folder_dialog.write_bytes(original.replace(resource, explicit_resource))
     replace_once(
         source / "libipc/common.h",
         r"pipe\\cppcryptfs_cmd",
@@ -215,9 +224,7 @@ def prepare():
     driver = fetch("Dokan_x64.msi")
     isolate_helper(source)
     configuration = openssl / "Configurations/10-main.conf"
-    original = configuration.read_text()
-    if "/O2 /Qspectre /guard:cf" not in original:
-        configuration.write_text(original.replace('"/O2"', '"/O2 /Qspectre /guard:cf"'))
+    replace_once(configuration, "'/O2'", "'/O2 /Qspectre /guard:cf'")
     prefix = BASE / "openssl-built"
     for project in source.rglob("*.vcxproj"):
         text = project.read_text()
