@@ -36,7 +36,7 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
     std::fs::write(vault.mount.join("session.txt"), needle)?;
     crate::workspaces::Catalog::load(&vault.mount)?.save(&vault.mount)?;
     crate::account_profiles::prepare(&vault.mount)?;
-    crate::account_profiles::temporary(&vault.mount)?;
+    let browser_temporary = crate::account_profiles::temporary(&vault.mount)?;
     let opened = std::fs::File::open(vault.mount.join("session.txt"))?;
     ensure!(
         vault.unmount().is_err(),
@@ -48,7 +48,14 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
     );
     drop(opened);
     // Exercise the real CEF shell with its cache and temporary files inside the mount.
-    shell(&vault.mount, runtime)?;
+    let previous_temporary = std::env::var_os("TEMP").context("Synthetic TEMP missing")?;
+    let previous_tmp = std::env::var_os("TMP").context("Synthetic TMP missing")?;
+    std::env::set_var("TEMP", &browser_temporary);
+    std::env::set_var("TMP", &browser_temporary);
+    let shell_result = shell(&vault.mount, runtime);
+    std::env::set_var("TEMP", previous_temporary);
+    std::env::set_var("TMP", previous_tmp);
+    shell_result?;
     crate::account_profiles::cleanup_process_links(&vault.mount)?;
     vault.unmount()?;
     ensure!(!vault.mounted()?, "Vault remained mounted");
