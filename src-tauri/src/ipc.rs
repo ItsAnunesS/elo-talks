@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
     path::Path,
     time::Duration,
 };
@@ -25,7 +24,7 @@ impl Drop for Request {
 }
 
 pub fn rpc(runtime: &Path, request: Request) -> Result<Value> {
-    let mut socket = UnixStream::connect(runtime.join("control.sock"))?;
+    let mut socket = crate::platform::Socket::connect(runtime)?;
     socket.set_read_timeout(Some(Duration::from_secs(90)))?;
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     send_frame(&mut socket, &Zeroizing::new(serde_json::to_vec(&request)?))?;
@@ -38,7 +37,7 @@ pub fn rpc(runtime: &Path, request: Request) -> Result<Value> {
         .map(Value::take)
         .context("Invalid controller response")
 }
-pub fn send_frame(socket: &mut UnixStream, bytes: &[u8]) -> Result<()> {
+pub fn send_frame(socket: &mut impl Write, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= MAX_RPC_FRAME_BYTES, "Request too large");
     socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
     socket.write_all(bytes)?;
@@ -46,7 +45,7 @@ pub fn send_frame(socket: &mut UnixStream, bytes: &[u8]) -> Result<()> {
 }
 const MAX_RPC_FRAME_BYTES: usize = 64 * 1024;
 
-pub fn receive_frame(socket: &mut UnixStream) -> Result<Zeroizing<Vec<u8>>> {
+pub fn receive_frame(socket: &mut impl Read) -> Result<Zeroizing<Vec<u8>>> {
     let mut header = [0; 4];
     socket.read_exact(&mut header)?;
     let length = u32::from_be_bytes(header) as usize;
@@ -66,9 +65,10 @@ fn scrub(v: &mut Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use std::os::unix::net::UnixStream;
 
     #[test]
     fn rejects_oversize_rpc_before_allocating() {

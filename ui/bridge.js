@@ -3,7 +3,7 @@ export const isDesktop = Boolean(nativeApi);
 
 export function invoke(command, arguments_) {
   if (!nativeApi) {
-    return Promise.reject(new Error("Open the Elo Talks AppImage to use the vault."));
+    return Promise.reject(new Error("Open the installed Elo Talks app to use the vault."));
   }
   return nativeApi.core.invoke(command, arguments_);
 }

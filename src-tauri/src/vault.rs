@@ -5,12 +5,15 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::{
     fs,
     io::Write,
-    os::unix::process::CommandExt,
+    process::{Command, Stdio},
+};
+use std::{
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -30,6 +33,7 @@ pub struct Vault {
     pub manifest: Option<Manifest>,
     pub master: Option<Zeroizing<Vec<u8>>>,
     pub fuse: Option<Child>,
+    #[cfg(target_os = "linux")]
     pub helper: PathBuf,
 }
 impl Vault {
@@ -63,7 +67,9 @@ impl Vault {
             ensure!(m.schema == 1, "Unsupported vault version");
             uuid::Uuid::parse_str(&m.id)?;
         }
+        #[cfg(target_os = "linux")]
         let exe = std::env::current_exe()?;
+        #[cfg(target_os = "linux")]
         let helper = if cfg!(debug_assertions) {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("helpers/gocryptfs")
         } else {
@@ -75,12 +81,13 @@ impl Vault {
             manifest,
             master: None,
             fuse: None,
+            #[cfg(target_os = "linux")]
             helper,
         })
     }
-    pub fn mounted(&self) -> bool {
-        fs::read_to_string("/proc/self/mountinfo")
-            .unwrap_or_default()
+    #[cfg(target_os = "linux")]
+    pub fn mounted(&self) -> Result<bool> {
+        Ok(fs::read_to_string("/proc/self/mountinfo")?
             .lines()
             .any(|line| {
                 line.split_whitespace()
@@ -90,7 +97,11 @@ impl Vault {
                             == self.mount.to_string_lossy()
                     })
                     .unwrap_or(false)
-            })
+            }))
+    }
+    #[cfg(windows)]
+    pub fn mounted(&self) -> Result<bool> {
+        crate::windows::vault::mounted(&self.mount)
     }
     pub fn save(&self) -> Result<()> {
         storage::write(
@@ -100,7 +111,9 @@ impl Vault {
                 .context("Vault has not been created")?,
         )
     }
+    #[cfg(target_os = "linux")]
     fn command(&self, master: &[u8], init: bool) -> Result<Child> {
+        use std::os::unix::process::CommandExt;
         ensure!(
             self.helper.is_file(),
             "Vault helper missing from the bundle"
@@ -140,6 +153,10 @@ impl Vault {
             return Err(e.into());
         }
         Ok(child)
+    }
+    #[cfg(windows)]
+    fn command(&self, master: &[u8], init: bool) -> Result<Child> {
+        crate::windows::vault::command(&self.base.join("cipher"), &self.mount, master, init)
     }
     pub fn create(&mut self, password: &str) -> Result<()> {
         ensure!(self.manifest.is_none(), "The vault already exists");
@@ -200,12 +217,12 @@ impl Vault {
     }
     fn mount_key(&mut self, master: Zeroizing<Vec<u8>>) -> Result<()> {
         ensure!(
-            !self.mounted(),
+            !self.mounted()?,
             "Residual mount detected; close the previous instance before opening the vault"
         );
         let mut child = self.command(&master, false)?;
         let start = Instant::now();
-        while !self.mounted() {
+        while !self.mounted()? {
             if child.try_wait()?.is_some() {
                 return Err(anyhow!("Could not mount the vault on this system"));
             }
@@ -225,26 +242,33 @@ impl Vault {
         // Retry normal unmounts only; never detach a still-accessible mount lazily.
         retry_unmount(
             || {
-                if !self.mounted() {
+                if !self.mounted()? {
                     return Ok(true);
                 }
-                let mut child = Command::new("/usr/bin/fusermount3")
-                    .arg("-u")
-                    .arg(&self.mount)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .context("Could not unmount the vault")?;
-                let started = Instant::now();
-                while child.try_wait()?.is_none() {
-                    if started.elapsed() >= Duration::from_millis(400) {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
+                #[cfg(windows)]
+                {
+                    crate::windows::vault::unmount(&self.mount)
                 }
-                Ok(!self.mounted())
+                #[cfg(target_os = "linux")]
+                {
+                    let mut child = Command::new("/usr/bin/fusermount3")
+                        .arg("-u")
+                        .arg(&self.mount)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .context("Could not unmount the vault")?;
+                    let started = Instant::now();
+                    while child.try_wait()?.is_none() {
+                        if started.elapsed() >= Duration::from_millis(400) {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Ok(!self.mounted()?)
+                }
             },
             Duration::from_millis(100),
         )?;
@@ -323,7 +347,7 @@ fn validate_password(p: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     #[test]
@@ -383,7 +407,7 @@ mod tests {
             }
         }
         assert!(v.unlock("password", "incorrect password", "").is_err());
-        assert!(!v.mounted());
+        assert!(!v.mounted().unwrap());
         v.unlock("password", "correct horse battery staple", "")
             .unwrap();
         assert_eq!(
@@ -391,7 +415,7 @@ mod tests {
             b"elo-confidential-marker-934857"
         );
         v.unmount().unwrap();
-        assert!(!v.mounted());
+        assert!(!v.mounted().unwrap());
     }
 }
 
@@ -409,7 +433,7 @@ fn retry_unmount(mut attempt: impl FnMut() -> Result<bool>, delay: Duration) -> 
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod closure_tests {
     use super::*;
     #[test]

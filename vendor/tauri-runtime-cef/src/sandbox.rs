@@ -32,24 +32,12 @@
 //!
 //! # The Windows case
 //!
-//! **Windows currently runs unsandboxed, whatever the policy says.** Chromium's Windows
-//! sandbox is brokered by the executable rather than by the library: CEF wants a
-//! `sandbox_info` pointer from `cef_sandbox_info_create()` passed into both
-//! `CefExecuteProcess` and `CefInitialize`, and when it gets a null one it sets
-//! `CefSettings.no_sandbox` itself and appends `--no-sandbox`
-//! (`libcef/browser/main_runner.cc`). This runtime passes null.
-//!
-//! Fixing that is a packaging change, not a code change: since Chromium M138 the sandbox
-//! entry point can only be linked by a binary built with Chromium's own toolchain, so CEF
-//! ships prebuilt `bootstrap.exe` / `bootstrapc.exe` hosts that load the application as a
-//! DLL exporting `RunWinMain` or `RunConsoleMain` and hand it the pointer. A Tauri
-//! application is built as an executable, so until it can be built and bundled as a
-//! bootstrap-hosted DLL there is nothing to pass.
-//!
-//! Until then the honest thing is to say so: [`windows_sandbox_unavailable`] reports the
-//! gap so [`SandboxPolicy::Auto`] logs it like any other lost sandbox, and
-//! [`SandboxPolicy::Required`] fails loudly instead of quietly returning a promise the
-//! platform cannot keep.
+//! Chromium's Windows sandbox is brokered by the matching official CEF bootstrap.
+//! The application DLL supplies its process-lifetime broker through
+//! `initialize_windows_broker` before executing any CEF entry point. The runtime
+//! passes that pointer to both helper execution and browser initialization.
+//! An ordinary executable without a broker is still refused under Required;
+//! no policy claims that a null pointer provides a sandbox.
 //!
 //! # macOS
 //!
@@ -61,10 +49,27 @@ use crate::runtime::SandboxPolicy;
 
 /// Whether this platform can actually sandbox, given how the runtime initializes CEF.
 ///
-/// Windows cannot yet: see the module docs. Kept as a function of a `cfg` rather than a
-/// `cfg` at every use site so the decision table stays testable on one platform.
-pub(crate) const fn windows_sandbox_unavailable() -> bool {
-  cfg!(windows)
+/// A Windows DLL must receive a broker from its official bootstrap host first.
+pub(crate) fn windows_sandbox_unavailable() -> bool {
+  cfg!(windows) && broker().is_null()
+}
+#[cfg(windows)]
+static WINDOWS_BROKER: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// Supplies the process-lifetime broker owned by the official CEF bootstrap executable.
+///
+/// # Safety
+/// Call only from the bootstrap's RunWinMain export, before invoking any CEF API.
+/// The pointer must be the one supplied by that bootstrap and remain alive for CEF's lifetime.
+#[cfg(windows)]
+pub unsafe fn initialize_windows_broker(broker: *mut std::ffi::c_void) {
+  assert!(!broker.is_null(), "CEF bootstrap sandbox broker is required");
+  assert!(WINDOWS_BROKER.compare_exchange(std::ptr::null_mut(), broker, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok(), "CEF broker already initialized");
+}
+pub(crate) fn broker() -> *mut std::ffi::c_void {
+  #[cfg(windows)]
+  { WINDOWS_BROKER.load(std::sync::atomic::Ordering::SeqCst) }
+  #[cfg(not(windows))]
+  { std::ptr::null_mut() }
 }
 
 /// Why the sandbox is being turned off.

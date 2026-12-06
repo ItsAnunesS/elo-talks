@@ -12,8 +12,9 @@ its restrained, premium appearance and straightforward workflows.
   abstractions over speculative frameworks or dependencies.
 - Prioritize security, reliable background accounts, performance and accessibility.
 - The 0.5.x series includes encrypted local backup and optional server metadata
-  synchronization. Windows/macOS are a future
-  portability study; do not claim current support. Do not introduce RC releases
+  synchronization. Windows x64 is implemented through native adapters and a
+  bootstrap-hosted CEF DLL; require the Windows build and acceptance workflow before
+  claiming a successful Windows release. macOS remains a future portability study. Do not introduce RC releases
   unless the maintainer changes that preference.
 
 ## Repository map

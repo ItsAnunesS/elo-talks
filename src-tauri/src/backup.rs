@@ -1,4 +1,5 @@
 //! Versioned, bounded snapshots of a closed vault. Staging contains ciphertext only.
+use crate::platform::PrivateOpenOptions;
 use crate::{crypto, storage, vault::Manifest};
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
@@ -6,11 +7,12 @@ use aes_gcm::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -50,6 +52,7 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(target_os = "linux")]
 fn regular(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -60,6 +63,11 @@ fn regular(path: &Path) -> Result<File> {
         "Backup input must be a regular file"
     );
     Ok(file)
+}
+
+#[cfg(windows)]
+fn regular(path: &Path) -> Result<File> {
+    crate::storage::regular(path)
 }
 
 struct Frames<T> {
@@ -160,7 +168,7 @@ fn collect(
     );
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
-        metadata.is_dir() || metadata.is_file(),
+        (metadata.is_dir() || metadata.is_file()) && !crate::platform::is_link(&metadata),
         "Backup cannot include links or special files"
     );
     let size = if metadata.is_file() {
@@ -176,7 +184,7 @@ fn collect(
         path: relative
             .to_str()
             .context("Backup path is not UTF-8")?
-            .into(),
+            .replace(std::path::MAIN_SEPARATOR, "/"),
         size,
     });
     if metadata.is_dir() {
@@ -239,7 +247,7 @@ pub fn export(
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&temporary)?;
         file.write_all(MAGIC)?;
         file.write_all(&(header.len() as u32).to_be_bytes())?;
@@ -272,13 +280,14 @@ pub fn export(
         check_cancel(&cancel)?;
         // Atomic no-clobber publication on the destination filesystem.
         publish(&temporary, destination)?;
-        File::open(parent)?.sync_all()?;
+        crate::platform::sync_dir(parent)?;
         Ok(())
     })();
     let _ = fs::remove_file(&temporary);
     result
 }
 
+#[cfg(target_os = "linux")]
 fn publish(source: &Path, destination: &Path) -> Result<()> {
     let source_name = std::ffi::CString::new(source.as_os_str().as_encoded_bytes())?;
     let destination_name = std::ffi::CString::new(destination.as_os_str().as_encoded_bytes())?;
@@ -305,6 +314,11 @@ fn publish(source: &Path, destination: &Path) -> Result<()> {
     Err(error).context("Could not save backup. Choose a new filename in a writable folder.")
 }
 
+#[cfg(windows)]
+fn publish(source: &Path, destination: &Path) -> Result<()> {
+    crate::storage::replace(source, destination, false)
+}
+
 pub struct Restore {
     pub path: PathBuf,
 }
@@ -314,6 +328,17 @@ impl Drop for Restore {
     }
 }
 fn safe_path(path: &str) -> Result<&Path> {
+    #[cfg(windows)]
+    ensure!(
+        !path.contains(['\\', ':'])
+            && path.split('/').all(|part| {
+                !part.ends_with(['.', ' '])
+                    && !part
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+            }),
+        "Invalid Windows backup path"
+    );
     let path = Path::new(path);
     ensure!(
         path.as_os_str().len() <= 4096 && path.components().count() <= MAX_DEPTH,
@@ -414,7 +439,7 @@ pub fn prepare_restore(
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
+                .private()
                 .open(output)?;
             let mut remaining = size;
             while remaining > 0 {
@@ -455,7 +480,7 @@ fn sync_directories(path: &Path) -> Result<()> {
             sync_directories(&entry.path())?;
         }
     }
-    File::open(path)?.sync_all()?;
+    crate::platform::sync_dir(path)?;
     Ok(())
 }
 
@@ -468,11 +493,11 @@ pub fn install_restore(base: &Path, restore: &Restore) -> Result<()> {
         "Import requires a new installation without an existing vault"
     );
     fs::rename(&restore.path, base.join("restored-vault"))?;
-    File::open(base)?.sync_all()?;
+    crate::platform::sync_dir(base)?;
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::vault::Vault;

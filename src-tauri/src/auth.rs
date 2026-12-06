@@ -1,7 +1,9 @@
 use crate::crypto::{self, Envelope};
 use anyhow::{anyhow, ensure, Result};
+#[cfg(target_os = "linux")]
 use secret_service::{blocking::SecretService, EncryptionType};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::{collections::HashMap, ffi::CString};
 use zeroize::Zeroizing;
 
@@ -13,6 +15,7 @@ pub struct HardwareKey {
     pub salt: String,
     pub envelope: Envelope,
 }
+#[cfg(target_os = "linux")]
 extern "C" {
     fn elo_fido(
         enroll: i32,
@@ -25,6 +28,7 @@ extern "C" {
         secret: *mut u8,
     ) -> i32;
 }
+#[cfg(target_os = "linux")]
 pub fn hardware_native(
     enroll: bool,
     credential: &str,
@@ -58,6 +62,7 @@ pub fn hardware_native(
     cred.truncate(len);
     Ok((hex::encode(cred), out))
 }
+#[cfg(target_os = "linux")]
 pub fn keyring(vault: &str, create: bool) -> Result<Zeroizing<Vec<u8>>> {
     let service = SecretService::connect(EncryptionType::Dh)
         .map_err(|_| anyhow!("Secure keyring unavailable. Use your password."))?;
@@ -179,4 +184,44 @@ pub fn hardware_worker() -> Result<()> {
     let output = Zeroizing::new(serde_json::to_vec(&(credential, hex::encode(&*secret)))?);
     std::io::stdout().write_all(&output)?;
     Ok(())
+}
+
+#[cfg(windows)]
+pub fn hardware_native(
+    _enroll: bool,
+    _credential: &str,
+    _salt: &[u8],
+    _pin: &str,
+) -> Result<(String, Zeroizing<Vec<u8>>)> {
+    Err(anyhow!(
+        "Security-key unlock is not available in this Windows build. Use your master password."
+    ))
+}
+#[cfg(windows)]
+pub fn keyring(vault: &str, create: bool) -> Result<Zeroizing<Vec<u8>>> {
+    uuid::Uuid::parse_str(vault)?;
+    let base = std::path::PathBuf::from(
+        std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow!("Secure storage unavailable"))?,
+    )
+    .join(crate::app_paths::namespace(
+        cfg!(debug_assertions) || tauri::is_dev(),
+    ))
+    .join("pin-secrets");
+    crate::storage::private_dir(&base)?;
+    let path = base.join(format!("{vault}.json"));
+    let entropy = format!("dev.anuness.elotalks:pin:{vault}");
+    if path.try_exists()? {
+        let encrypted: Vec<u8> = crate::storage::read(&path)?;
+        let secret = crate::windows::security::dpapi(&encrypted, entropy.as_bytes(), false)?;
+        ensure!(secret.len() == 32, "Invalid local secret");
+        return Ok(secret);
+    }
+    ensure!(
+        create,
+        "PIN unavailable on this computer. Use your master password."
+    );
+    let secret = crypto::random();
+    let encrypted = crate::windows::security::dpapi(&secret, entropy.as_bytes(), true)?;
+    crate::storage::write(&path, &*encrypted)?;
+    Ok(secret)
 }

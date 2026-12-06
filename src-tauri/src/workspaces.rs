@@ -1,6 +1,9 @@
 //! Workspace organization is stored atomically inside the mounted vault.
 use crate::storage;
+#[cfg(all(test, windows))]
+use crate::windows::images as glib;
 use anyhow::{ensure, Context, Result};
+#[cfg(target_os = "linux")]
 use gtk::{
     gdk_pixbuf::{Colorspace, Pixbuf},
     glib,
@@ -71,6 +74,7 @@ fn new_workspace(name: String) -> Workspace {
 }
 // Accept fixed-size raw pixels, not an untrusted encoded image or URL. The native
 // encoder creates a metadata-free PNG which is persisted as base64 in the vault.
+#[cfg(target_os = "linux")]
 fn image_from_pixels(pixels: &str) -> Result<String> {
     ensure!(
         pixels.len() == 64 * 64 * 4 * 2,
@@ -399,6 +403,19 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn image_from_pixels(pixels: &str) -> Result<String> {
+    ensure!(
+        pixels.len() == 64 * 64 * 4 * 2,
+        "Invalid workspace image size"
+    );
+    let png = crate::windows::images::encode(&hex::decode(pixels)?)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        crate::windows::images::base64_encode(&png)
+    ))
 }
 
 #[cfg(test)]

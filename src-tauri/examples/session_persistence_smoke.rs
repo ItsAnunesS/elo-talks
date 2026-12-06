@@ -6,6 +6,10 @@ mod account_browser;
 mod account_profiles;
 #[path = "support/cef_fixture.rs"]
 mod fixture;
+// This isolated fixture imports only a subset of the production OS adapters.
+#[allow(dead_code)]
+#[path = "../src/platform.rs"]
+mod platform;
 #[path = "../src/process_shutdown.rs"]
 mod process_shutdown;
 #[allow(dead_code)]

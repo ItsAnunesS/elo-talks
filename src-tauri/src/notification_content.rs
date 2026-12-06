@@ -10,12 +10,14 @@ pub enum NotificationDetail {
     Preview,
 }
 
+#[cfg(target_os = "linux")]
 pub struct NotificationImage {
     rowstride: i32,
     alpha: bool,
     channels: i32,
     pixels: Vec<u8>,
 }
+#[cfg(target_os = "linux")]
 impl NotificationImage {
     pub fn from_data_url(value: &str) -> Option<Self> {
         use gtk::prelude::*;
@@ -125,7 +127,14 @@ impl NotificationText {
             };
             // Notification bodies may support markup. Render WhatsApp text literally,
             // including apparent links/images/tags, without loading external resources.
-            text.body = gtk::glib::markup_escape_text(&preview).into();
+            #[cfg(target_os = "linux")]
+            {
+                text.body = gtk::glib::markup_escape_text(&preview).into();
+            }
+            #[cfg(windows)]
+            {
+                text.body = preview;
+            }
         }
         text
     }
@@ -186,7 +195,7 @@ fn plain_text(value: &str, limit: usize) -> String {
     text.trim_end().to_owned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -285,5 +294,20 @@ mod tests {
         assert!(preview.summary.chars().count() < 100);
         assert_eq!(preview.body.chars().count(), 403);
         assert!(preview.body.ends_with('…'));
+    }
+}
+
+#[cfg(windows)]
+pub struct NotificationImage;
+#[cfg(windows)]
+impl NotificationImage {
+    pub fn from_data_url(value: &str) -> Option<Self> {
+        if value.len() > 44_000 {
+            return None;
+        }
+        let bytes =
+            crate::windows::images::base64_decode(value.strip_prefix("data:image/png;base64,")?);
+        crate::windows::images::decode(&bytes)?;
+        Some(Self)
     }
 }

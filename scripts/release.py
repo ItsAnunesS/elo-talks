@@ -80,7 +80,7 @@ def prepare_draft(repository, revision, tag):
     notes = pathlib.Path("release-notes.md")
     notes.write_text(
         f"Elo Talks {tag}\n\nCommit: `{revision}`\n\n"
-        "Linux x86_64 AppImage. See docs/VALIDATION.md for validation limits.\n\n"
+        "Linux x86_64 AppImage and Windows x64 MSI/EXE. The Windows setup EXE includes the Dokany filesystem driver; the standalone MSI requires that driver. See README.md and docs/VALIDATION.md for validation limits.\n\n"
         "Verify SHA256SUMS and its Sigstore signature before running the application.\n"
     )
     github_cli(

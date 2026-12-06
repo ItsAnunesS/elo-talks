@@ -2811,7 +2811,7 @@ pub fn run_cef_helper_process() {
   let _ = cef::execute_process(
     Some(args.as_main_args()),
     Some(&mut app),
-    std::ptr::null_mut(),
+    crate::sandbox::broker().cast(),
   );
 }
 
@@ -3123,7 +3123,7 @@ impl<T: UserEvent> CefRuntime<T> {
       let ret = cef::execute_process(
         Some(args.as_main_args()),
         Some(&mut helper_app),
-        std::ptr::null_mut(),
+        crate::sandbox::broker().cast(),
       );
       // A subprocess finished its work; exit with its exit code instead of
       // falling through to browser runtime initialization.
@@ -3465,7 +3465,7 @@ impl<T: UserEvent> CefRuntime<T> {
     let ret = cef::execute_process(
       Some(args.as_main_args()),
       Some(&mut app),
-      std::ptr::null_mut(),
+      crate::sandbox::broker().cast(),
     );
     assert_eq!(
       ret, -1,
@@ -3546,7 +3546,7 @@ impl<T: UserEvent> CefRuntime<T> {
       Some(args.as_main_args()),
       Some(&settings),
       Some(&mut app),
-      std::ptr::null_mut(),
+      crate::sandbox::broker().cast(),
     ) != 1
     {
       return Err(Error::WebviewRuntimeNotInstalled);

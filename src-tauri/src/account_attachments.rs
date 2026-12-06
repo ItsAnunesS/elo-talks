@@ -1,15 +1,17 @@
 //! User-initiated file transfers. The page cannot request clipboard or filesystem reads.
 use anyhow::{ensure, Context, Result};
+#[cfg(target_os = "linux")]
 use gtk::{glib, prelude::*};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        Arc,
     },
-    time::Duration,
 };
+#[cfg(target_os = "linux")]
+use std::{sync::mpsc, time::Duration};
 use tauri::{Emitter, Manager};
 use tauri_runtime_cef::{
     cef::{CefString, ImplBrowser, ImplFrame},
@@ -17,6 +19,7 @@ use tauri_runtime_cef::{
 };
 
 const MAX_FILES: usize = 100;
+#[cfg(target_os = "linux")]
 const MAX_URI_BYTES: usize = 64 * 1024;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const CAPTURE: &str = include_str!("attachment_capture.js");
@@ -26,6 +29,7 @@ type Eligible = dyn Fn() -> bool + Send + Sync;
 
 /// Register GTK's top-level XDND destination for embedded, foreign X11 children.
 /// Listening for a window event alone does not advertise a native file target.
+#[cfg(target_os = "linux")]
 pub fn install_native_drop(
     widget: &impl IsA<gtk::Widget>,
     handler: impl Fn(Vec<PathBuf>, tauri::PhysicalPosition<f64>) -> bool + 'static,
@@ -249,6 +253,7 @@ impl Attachments {
         ensure!(result["result"]["value"] == true, "Conversation changed");
         Ok(())
     }
+    #[cfg(target_os = "linux")]
     fn read_clipboard(&self) -> Result<Option<Vec<PathBuf>>> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let eligible = self.eligible.clone();
@@ -303,8 +308,14 @@ impl Attachments {
             .recv_timeout(Duration::from_secs(4))
             .context("Clipboard read timed out")?
     }
+    #[cfg(windows)]
+    fn read_clipboard(&self) -> Result<Option<Vec<PathBuf>>> {
+        ensure!(self.active(), "Account changed");
+        crate::windows::ui::clipboard_files()
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn clipboard_paths(bytes: &[u8], mime: &str) -> Result<Vec<PathBuf>> {
     ensure!(
         matches!(mime, "text/uri-list" | "x-special/gnome-copied-files"),
@@ -374,7 +385,7 @@ fn validated_paths(paths: Vec<PathBuf>, forbidden: &Path) -> Result<Vec<String>>
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     #[test]

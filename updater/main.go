@@ -199,7 +199,7 @@ func asset(r *Release, name string) (Asset, error) {
 	}
 	return *found, nil
 }
-func imageName(v string) string { return "Elo.Talks_" + strings.TrimPrefix(v, "v") + "_amd64.AppImage" }
+
 func digest(manifest []byte, name string) (string, error) {
 	result := ""
 	for _, line := range strings.Split(string(manifest), "\n") {
@@ -343,7 +343,7 @@ func prepare(current, target, expected string) (Result, error) {
 	if response.StatusCode != 200 {
 		return Result{}, responseError(response, time.Now())
 	}
-	path := filepath.Join(dir, "new.AppImage")
+	path := filepath.Join(dir, stageImageName())
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return Result{}, e
@@ -371,18 +371,18 @@ func install(current, target, dir string) error {
 		return errors.New("invalid staging directory")
 	}
 	info, e := os.Lstat(dir)
-	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+	if e != nil || !trustedStage(info) {
 		return errors.New("untrusted staging directory")
 	}
 	if e = regular(target); e != nil {
 		return e
 	}
-	for _, name := range []string{"release.json", "SHA256SUMS", "SHA256SUMS.sigstore.json", "new.AppImage"} {
+	for _, name := range []string{"release.json", "SHA256SUMS", "SHA256SUMS.sigstore.json", stageImageName()} {
 		if e = regular(filepath.Join(dir, name)); e != nil {
 			return e
 		}
 		s, _ := os.Stat(filepath.Join(dir, name))
-		if name != "new.AppImage" && s.Size() > 1024*1024 {
+		if name != stageImageName() && s.Size() > 1024*1024 {
 			return errors.New("metadata too large")
 		}
 	}
@@ -405,34 +405,13 @@ func install(current, target, dir string) error {
 	if e != nil {
 		return e
 	}
-	image := filepath.Join(dir, "new.AppImage")
+	image := filepath.Join(dir, stageImageName())
 	if e = imageHash(image, want); e != nil {
 		return e
 	}
-	return replaceImage(image, target, dir)
+	return installVerified(image, target, dir, staged.Version)
 }
 
-func replaceImage(image, target, dir string) error {
-	if e := os.Chmod(image, 0755); e != nil {
-		return e
-	}
-	// Preserve the old inode, then atomically replace the launcher target.
-	backup := filepath.Join(dir, "previous.AppImage")
-	if e := os.Link(target, backup); e != nil {
-		return e
-	}
-	if e := os.Rename(image, target); e != nil {
-		_ = os.Remove(backup)
-		return e
-	}
-	// Once rename succeeds the new, fully verified executable is installed.
-	// A directory fsync failure must not misreport that the old image is installed.
-	if parent, err := os.Open(filepath.Dir(target)); err == nil {
-		_ = parent.Sync()
-		_ = parent.Close()
-	}
-	return nil
-}
 func main() {
 	result := Result{Phase: "error"}
 	var err error

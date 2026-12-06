@@ -35,6 +35,10 @@ mod ipc;
 mod notification_content;
 #[path = "../src/notification_photo.rs"]
 mod notification_photo;
+// This isolated fixture imports only a subset of the production OS adapters.
+#[allow(dead_code)]
+#[path = "../src/platform.rs"]
+mod platform;
 #[path = "../src/process_security.rs"]
 mod process_security;
 #[allow(dead_code)]

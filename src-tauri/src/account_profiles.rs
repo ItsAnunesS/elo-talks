@@ -1,7 +1,10 @@
 //! Chromium storage is additive: legacy WebKit profiles remain recoverable.
-use anyhow::{Context, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(target_os = "linux")]
+use std::ffi::CString;
 use std::{
-    ffi::CString,
     fs,
     path::{Path, PathBuf},
 };
@@ -46,23 +49,28 @@ pub fn account(vault: &Path, id: &str) -> Result<PathBuf> {
                 Err(error) => return Err(error.into()),
                 Ok(_) => {
                     crate::storage::private_dir(&previous)?;
-                    let source = CString::new(previous.as_os_str().as_encoded_bytes())?;
-                    let target = CString::new(profile.as_os_str().as_encoded_bytes())?;
-                    // Never replace another profile, even if it appears during migration.
-                    if unsafe {
-                        libc::renameat2(
-                            libc::AT_FDCWD,
-                            source.as_ptr(),
-                            libc::AT_FDCWD,
-                            target.as_ptr(),
-                            libc::RENAME_NOREPLACE,
-                        )
-                    } != 0
+                    #[cfg(windows)]
+                    crate::storage::replace(&previous, &profile, false)?;
+                    #[cfg(target_os = "linux")]
                     {
-                        return Err(std::io::Error::last_os_error()).context("Account profile migration could not complete. Existing profiles were preserved; recovery is required.");
+                        let source = CString::new(previous.as_os_str().as_encoded_bytes())?;
+                        let target = CString::new(profile.as_os_str().as_encoded_bytes())?;
+                        // Never replace another profile, even if it appears during migration.
+                        if unsafe {
+                            libc::renameat2(
+                                libc::AT_FDCWD,
+                                source.as_ptr(),
+                                libc::AT_FDCWD,
+                                target.as_ptr(),
+                                libc::RENAME_NOREPLACE,
+                            )
+                        } != 0
+                        {
+                            return Err(std::io::Error::last_os_error()).context("Account profile migration could not complete. Existing profiles were preserved; recovery is required.");
+                        }
                     }
-                    fs::File::open(&root)?.sync_all()?;
-                    fs::File::open(&previous_parent)?.sync_all()?;
+                    crate::platform::sync_dir(&root)?;
+                    crate::platform::sync_dir(&previous_parent)?;
                 }
             }
         }
@@ -109,7 +117,7 @@ pub fn cleanup_process_links(vault: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::{

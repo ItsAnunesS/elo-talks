@@ -5,6 +5,11 @@ edition = "2021"
 license = "MIT"
 description = "Communication accounts in a local vault"
 
+[lib]
+name = "elo_talks"
+crate-type = ["cdylib"]
+path = "src/windows_entry.rs"
+
 [build-dependencies]
 tauri-build = { version = "=3.0.0-alpha.4", default-features = false , features = [] }
 cc = "1"
@@ -14,7 +19,6 @@ pkg-config = "0.3"
 tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["tray-icon", "unstable", "gtk4"] }
 tauri-runtime = "=3.0.0-alpha.5"
 tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["unstable"] }
-gtk = { package = "gtk4", version = "=0.11.4", features = ["v4_14"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -26,9 +30,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 hex = "0.4"
 libc = "0.2"
 fs2 = "0.4"
-secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
-dbus = "0.9"
-signal-hook = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 sha2 = "0.10"
 
@@ -37,3 +38,20 @@ tempfile = "3"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { package = "gtk4", version = "=0.11.4", features = ["v4_14"] }
+secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
+dbus = "0.9"
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+base64 = "=0.22.1"
+png = "=0.18.1"
+windows = { version = "=0.62.2", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Memory", "Win32_System_RemoteDesktop", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_System_IO", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi"] }
+
+[[example]]
+name = "windows_smoke"
+path = "src/windows_smoke_entry.rs"
+crate-type = ["cdylib"]

@@ -1,3 +1,4 @@
+use crate::platform::PrivateOpenOptions;
 use crate::{
     account_runtime::NotificationPreferences,
     backup,
@@ -11,10 +12,6 @@ use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
-    os::{
-        fd::AsRawFd,
-        unix::{fs::OpenOptionsExt, net::UnixListener, process::CommandExt},
-    },
     path::PathBuf,
     process::{Child, Command},
     sync::{
@@ -232,7 +229,7 @@ impl Controller {
             "A backup operation is already running"
         );
         ensure!(
-            self.lock_error.is_none() && self.vault.master.is_none() && !self.vault.mounted(),
+            self.lock_error.is_none() && self.vault.master.is_none() && !self.vault.mounted()?,
             "Lock the vault before starting a backup operation"
         );
         ensure!(
@@ -342,14 +339,20 @@ impl Controller {
         };
         storage::private_dir(&profile)?;
         let mut cmd = Command::new(std::env::current_exe()?);
-        cmd.arg("--ui")
-            .arg(&self.runtime)
-            .arg(&profile)
-            .process_group(0);
+        cmd.arg("--ui").arg(&self.runtime).arg(&profile);
+        crate::platform::prepare_child(&mut cmd);
         cmd.env("XDG_CACHE_HOME", profile.join("cache"))
             .env("XDG_DATA_HOME", profile.join("data"))
             .env("XDG_CONFIG_HOME", profile.join("config"))
             .env("TMPDIR", crate::account_profiles::temporary(&profile)?);
+        #[cfg(windows)]
+        {
+            let temporary = crate::account_profiles::temporary(&profile)?;
+            cmd.env("TEMP", &temporary)
+                .env("TMP", &temporary)
+                .env("LOCALAPPDATA", profile.join("data"))
+                .env("APPDATA", profile.join("config"));
+        }
         // No crash dumps, WebKit debugging, or user-provided sandbox bypasses.
         for name in [
             "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS",
@@ -362,31 +365,17 @@ impl Controller {
         ] {
             cmd.env_remove(name);
         }
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            });
-        }
-        self.child = Some(cmd.spawn()?);
+        self.child = Some(crate::platform::spawn(&mut cmd)?);
         Ok(())
     }
     fn spawn_launcher(&mut self) -> Result<()> {
         let mut command = Command::new(std::env::current_exe()?);
-        command
-            .arg("--launcher")
-            .arg(&self.runtime)
-            .process_group(0);
+        command.arg("--launcher").arg(&self.runtime);
+        crate::platform::prepare_child(&mut command);
         for name in ["GTK_MODULES", "GTK3_MODULES", "GTK_PATH"] {
             command.env_remove(name);
         }
-        unsafe {
-            command.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            });
-        }
-        self.child = Some(command.spawn()?);
+        self.child = Some(crate::platform::spawn(&mut command)?);
         Ok(())
     }
     fn stop_ui(&mut self) -> Result<()> {
@@ -475,6 +464,7 @@ impl Controller {
             None
         };
         Ok(json!({
+            "platformCapabilities": { "hardwareKeys": cfg!(target_os = "linux") },
             "created": manifest.is_some(),
             "unlocked": self.vault.master.is_some() && self.lock_error.is_none(),
             "pin": manifest.is_some_and(|vault| vault.pin.is_some()),
@@ -662,17 +652,12 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
         .truncate(false)
         .read(true)
         .write(true)
-        .mode(0o600)
+        .private()
         .open(runtime.join("instance.lock"))?;
     if guard.try_lock_exclusive().is_err() {
         return Ok(());
     }
-    let socket = runtime.join("control.sock");
-    if socket.exists() {
-        fs::remove_file(&socket)?;
-    }
-    let listener = UnixListener::bind(socket)?;
-    listener.set_nonblocking(true)?;
+    let listener = crate::platform::Listener::bind(&runtime)?;
     let mut updater = crate::updater::Updater::new(&runtime)?;
     storage::private_dir(&base)?;
     updater.configure(base.join("updates.json"))?;
@@ -692,15 +677,13 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
         backup_status: json!({"phase": "idle"}),
     };
     // An interrupted previous run is never implicitly adopted.
-    if c.vault.mounted() {
+    if c.vault.mounted()? {
         if let Err(e) = c.vault.unmount() {
             c.lock_error = Some(e.to_string());
         }
     }
     let shutdown = Arc::new(AtomicBool::new(false));
-    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-        signal_hook::flag::register(sig, shutdown.clone())?;
-    }
+    crate::platform::monitor_shutdown(shutdown.clone())?;
     let lock = Arc::new(AtomicBool::new(false));
     crate::session_monitor::start(lock.clone(), shutdown.clone());
     c.spawn_launcher()?;
@@ -747,25 +730,10 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
             c.vault.unmount()?;
             return Err(anyhow!("The interface exited unexpectedly ({exit_status}). The vault was closed. Check the error before reopening the application; it will not restart automatically."));
         }
-        if let Ok((mut socket, _)) = listener.accept() {
+        if let Ok(mut socket) = listener.accept() {
             socket.set_read_timeout(Some(Duration::from_secs(2)))?;
             socket.set_write_timeout(Some(Duration::from_secs(2)))?;
-            let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
-            let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
-            let ok = unsafe {
-                libc::getsockopt(
-                    socket.as_raw_fd(),
-                    libc::SOL_SOCKET,
-                    libc::SO_PEERCRED,
-                    (&mut peer as *mut libc::ucred).cast(),
-                    &mut len,
-                )
-            };
-            // Only the current trusted UI process may call the controller, not a remote WebKit renderer.
-            if ok != 0
-                || peer.uid != unsafe { libc::getuid() }
-                || c.child.as_ref().map(|p| p.id() as i32) != Some(peer.pid)
-            {
+            if !socket.peer_allowed(c.child.as_ref().map(Child::id))? {
                 continue;
             }
             let result = receive_frame(&mut socket)
@@ -856,8 +824,19 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
                             match c.vault.unmount() {
                                 Ok(()) => {
                                     if updater.command("install").is_ok() {
-                                        installing = true;
-                                        c.spawn_launcher()?;
+                                        #[cfg(windows)]
+                                        {
+                                            // The verified MSI waits for this process to release its DLLs.
+                                            updater.handoff_installer();
+                                            drop(listener);
+                                            drop(guard);
+                                            return Ok(());
+                                        }
+                                        #[cfg(target_os = "linux")]
+                                        {
+                                            installing = true;
+                                            c.spawn_launcher()?;
+                                        }
                                     } else {
                                         updater.install_start_failed();
                                         c.spawn_launcher()?;
@@ -890,10 +869,11 @@ pub fn run(base: PathBuf, runtime: PathBuf) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::workspaces::Account;
+    use std::os::unix::process::CommandExt;
     #[test]
     #[ignore = "requires isolated X11, host FUSE, ELO_TEST_HELPER and ELO_TEST_CEF_SHELL"]
     fn cef_shutdown_and_encrypted_backup() {
@@ -945,7 +925,7 @@ mod tests {
             initialized,
             "Production CEF shell must initialize inside the encrypted test vault"
         );
-        assert!(!controller.vault.mounted());
+        assert!(!controller.vault.mounted().unwrap());
         // Live members of the browser group must not survive closure; zombies
         // have no address space or open descriptors and are awaiting their reaper.
         for entry in fs::read_dir("/proc").unwrap().flatten() {

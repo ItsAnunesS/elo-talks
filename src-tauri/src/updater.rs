@@ -1,8 +1,9 @@
 //! Public release checks run outside the vault controller's event loop.
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
 use std::{
-    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -63,13 +64,20 @@ pub struct Updater {
 }
 impl Updater {
     pub fn new(runtime: &std::path::Path) -> Result<Self> {
+        #[cfg(windows)]
+        let target = Some(std::env::current_exe()?);
+        #[cfg(target_os = "linux")]
         let target = std::env::var_os("APPIMAGE")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute() && p.is_file());
         let helper = std::env::current_exe()?
             .parent()
             .context("Executable directory unavailable")?
-            .join("elo-updater");
+            .join(if cfg!(windows) {
+                "elo-updater.exe"
+            } else {
+                "elo-updater"
+            });
         let expected = std::env::var("ELO_EXPECTED_UPDATE_VERSION").ok();
         std::env::remove_var("ELO_EXPECTED_UPDATE_VERSION");
         let mismatch = expected
@@ -198,7 +206,23 @@ impl Updater {
             .target
             .as_ref()
             .context("Updates require an installed AppImage")?;
-        let mut command = Command::new(&self.helper);
+        #[cfg(windows)]
+        let helper = if operation == "install" {
+            // Run a copy outside the installation directory so MSI can replace every app file.
+            let copy = self
+                .output
+                .with_extension(format!("{}.exe", uuid::Uuid::new_v4()));
+            std::fs::copy(&self.helper, &copy)?;
+            crate::windows::security::protect(&copy)?;
+            copy
+        } else {
+            self.helper.clone()
+        };
+        #[cfg(target_os = "linux")]
+        let helper = self.helper.clone();
+        let mut command = Command::new(helper);
+        #[cfg(windows)]
+        command.env("ELO_UPDATE_PARENT_PID", std::process::id().to_string());
         command.arg(operation).arg(env!("CARGO_PKG_VERSION"));
         let phase = match operation {
             "check" => {
@@ -254,6 +278,11 @@ impl Updater {
         }
         self.state["phase"] = json!(phase);
         Ok(self.status())
+    }
+    #[cfg(windows)]
+    pub fn handoff_installer(&mut self) {
+        // The verified helper must survive Drop and wait for our loaded DLLs to close.
+        self.child.take();
     }
     pub fn poll(&mut self) {
         if let Some(child) = self.child.as_mut() {
@@ -378,10 +407,22 @@ impl Updater {
         }
         // Replace the controller rather than leaving the new AppImage as a child
         // of the exiting old runtime. Success never returns to old application code.
-        command.current_dir("/").stdin(Stdio::null());
-        Err(command.exec()).context(
-            "The update was installed, but restarting the AppImage failed. Reopen Elo Talks.",
-        )
+        command.stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            // Launch detached from the old controller's owned process jobs.
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
+            command.spawn().context("The update was installed, but restarting Elo Talks failed. Reopen it from the Start menu.")?;
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            command.current_dir("/");
+            Err(command.exec()).context(
+                "The update was installed, but restarting the AppImage failed. Reopen Elo Talks.",
+            )
+        }
     }
 }
 impl Drop for Updater {
@@ -393,7 +434,7 @@ impl Drop for Updater {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

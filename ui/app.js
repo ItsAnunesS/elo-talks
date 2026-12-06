@@ -145,7 +145,8 @@ function renderState() {
       ? "Unlock my space →"
       : "Create my vault →";
     document.querySelector('[data-method="pin"]').hidden = !state.pin;
-    document.querySelector('[data-method="key"]').hidden = !state.keys.length;
+    document.querySelector('[data-method="key"]').hidden =
+      !state.keys.length || state.platformCapabilities?.hardwareKeys === false;
     getElement("key-choice").replaceChildren(
       ...state.keys.map((k) => {
         const o = createElement("option", "", k.name);
@@ -764,6 +765,7 @@ async function openSettings() {
       );
       security.append(sec);
       const keys = createElement("section", "dialog-section");
+      keys.hidden = state.platformCapabilities?.hardwareKeys === false;
       keys.append(
         createElement("h3", "", "Security keys"),
         createElement(

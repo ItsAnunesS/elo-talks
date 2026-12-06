@@ -1348,6 +1348,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "argon2",
+ "base64 0.22.1",
  "cc",
  "dbus",
  "fs2",
@@ -1355,6 +1356,7 @@ dependencies = [
  "hex",
  "libc",
  "pkg-config",
+ "png 0.18.1",
  "rand 0.8.8",
  "reqwest 0.12.28",
  "secret-service",
@@ -1368,6 +1370,8 @@ dependencies = [
  "tauri-runtime-cef",
  "tempfile",
  "uuid",
+ "windows",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

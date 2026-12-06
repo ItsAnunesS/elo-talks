@@ -23,6 +23,7 @@ pub fn load(profile: &Path) -> Geometry {
         .filter(|value| (900..=7680).contains(&value.width) && (640..=4320).contains(&value.height))
         .unwrap_or_default()
 }
+#[cfg(target_os = "linux")]
 pub fn attach(window: &tauri::Window, path: PathBuf, saved: Geometry) {
     let geometry = std::sync::Arc::new(std::sync::Mutex::new(saved));
     let pending = std::sync::Arc::new(std::sync::Mutex::new(None::<gtk::glib::SourceId>));
@@ -56,6 +57,43 @@ pub fn attach(window: &tauri::Window, path: PathBuf, saved: Geometry) {
             );
             *pending.lock().unwrap() = Some(timer);
         }
+    });
+}
+
+#[cfg(windows)]
+pub fn attach(window: &tauri::Window, path: PathBuf, saved: Geometry) {
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    };
+    let geometry = Arc::new(Mutex::new(saved));
+    let generation = Arc::new(AtomicU64::new(0));
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::Resized(_)) {
+            return;
+        }
+        let mut value = geometry.lock().unwrap();
+        value.maximized = handle.is_maximized().unwrap_or(false);
+        if !value.maximized {
+            if let (Ok(size), Ok(scale)) = (handle.inner_size(), handle.scale_factor()) {
+                let size = size.to_logical::<i32>(scale);
+                if size.width >= 900 && size.height >= 640 {
+                    value.width = size.width;
+                    value.height = size.height;
+                }
+            }
+        }
+        let value = value.clone();
+        let generation = generation.clone();
+        let expected = generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let path = path.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            if generation.load(Ordering::Relaxed) == expected {
+                let _ = crate::storage::write(&path, &value);
+            }
+        });
     });
 }
 

@@ -23,6 +23,10 @@ mod fixture;
 mod notification_content;
 #[path = "../src/notification_photo.rs"]
 mod notification_photo;
+// This isolated fixture imports only a subset of the production OS adapters.
+#[allow(dead_code)]
+#[path = "../src/platform.rs"]
+mod platform;
 #[allow(dead_code)]
 #[path = "../src/storage.rs"]
 mod storage;

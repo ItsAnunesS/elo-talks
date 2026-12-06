@@ -17,7 +17,8 @@
 
 # Elo Talks
 
-A Linux desktop app for managing multiple WhatsApp accounts in one place. Organize
+A desktop app for managing multiple WhatsApp accounts on Linux, with a Windows x64
+build path described below. Organize
 personal and work accounts into workspaces, keep them connected in the background,
 and protect their local profiles with an encrypted vault.
 
@@ -122,12 +123,69 @@ also uses the embedded logo without relying on the desktop's icon theme.
 Existing AppImage-manager launchers retain their names and launch commands when
 their icon and window association are refreshed.
 
-Windows ICO and macOS ICNS assets are included for future packaging. The current
-desktop implementation and release workflow support Linux only; these assets
-do not establish Windows or macOS compatibility. GNOME, KDE Plasma and Xfce
-desktop integration still requires acceptance on each supported distribution.
+The Windows build uses the same local shell and CEF policy with an ICO icon.
+macOS remains unsupported. GNOME, KDE Plasma and Xfce desktop integration still
+requires acceptance on each supported distribution.
 
-Use the pinned Rust toolchain and lockfiles. Native builds require GTK4 >= 4.14,
+## Windows x64
+
+The Windows target uses the same Rust controller, catalog, encrypted-backup format,
+local interface and optional Elo Talks server API. The server still synchronizes
+structure and permissions only. WhatsApp sessions remain in the local encrypted
+vault; changing computers still requires linking WhatsApp or explicitly restoring
+an encrypted backup. No Pegasus backend or separate Windows service is involved.
+
+- The setup EXE includes the pinned Dokany 2 filesystem driver. Installing that
+  prerequisite can require administrator consent. The Elo Talks MSI installs for
+  the current user; using it separately requires Dokany 2 to be installed first.
+- CEF runs through its matching official bootstrap executable and the application
+  DLL. Both browser initialization and subprocess execution receive the bootstrap's
+  sandbox broker. A missing broker is an error, never a request to disable sandboxing.
+- A project-private cppcryptfs build mounts the same gocryptfs-compatible ciphertext.
+  Its pipe, mutex and registry namespaces are isolated per vault. Keys enter through
+  stdin and an authenticated helper pipe, never process arguments. Busy mounts must
+  remain in recovery until open handles close; forced unmount is disabled.
+- PIN protection uses current-user DPAPI. Master-password unlock remains available.
+  Hardware-key unlock is not implemented on Windows; imported key envelopes remain
+  preserved for Linux. Configure a new local PIN after restoring on another computer.
+- The controller uses PID-bound private named pipes, owned process jobs, current-user
+  file ACLs and WTS/power monitoring. Account profiles and browser temporary files stay
+  inside the mounted vault. Unverifiable lock/session state prevents unlocking.
+- Updates retain the existing required startup check and Sigstore/checksum validation.
+  After confirmed account and vault closure, a copied updater waits for the old
+  controller to exit before running the verified MSI and restarting the expected version.
+
+The release workflow builds Linux and Windows from the same commit and version.
+Publication waits for both build jobs, verifies the producer checksums, and signs
+one manifest covering all artifacts. Windows outputs are `Elo.Talks_<version>_x64.msi`
+and `Elo.Talks_<version>_x64-setup.exe`. Sigstore provenance does not replace Windows
+Authenticode signing; no Windows signing certificate is configured in this repository.
+
+Windows validation uses synthetic accounts and a fresh temporary profile on the
+GitHub runner. It checks ciphertext/remount persistence, refusal to detach busy
+mounts, backup restoration, native shell startup with a restricted CEF child token,
+and MSI/EXE install/uninstall. It does not open installed user sessions. Actual
+WhatsApp linking, device permissions, desktop notification delivery, sleep/resume
+and upgrading a real installation still need acceptance on the target Windows PC.
+
+For a local Windows build, install the pinned Rust toolchain, Visual Studio 2022
+with C++/MFC and Spectre-mitigated libraries, Perl/NASM, Python 3.12, Go 1.27.4 and
+a .NET SDK. The scripts fetch checksum-pinned CEF, cppcryptfs, Dokany, OpenSSL and
+RapidJSON inputs. WiX 6.0.2 is used for MSI/EXE authoring; its
+[commercial-use conditions](https://docs.firegiant.com/wix/osmf/) apply where relevant.
+
+```powershell
+./scripts/build-windows-helpers.ps1
+./scripts/build-windows.ps1
+```
+
+The `test-windows.ps1` acceptance script deliberately refuses to run outside a
+disposable GitHub Actions runner. The Windows workflow can also be dispatched
+manually on `release` to collect build diagnostics without publishing a release.
+
+## Linux development
+
+Use the pinned Rust toolchain and lockfiles. Native Linux builds require GTK4 >= 4.14,
 `glib-compile-resources` from the GLib development tools, CEF, libfido2, D-Bus
 and the packaging tools listed in the
 [release workflow](.github/workflows/release.yml). The local interface uses HTML,

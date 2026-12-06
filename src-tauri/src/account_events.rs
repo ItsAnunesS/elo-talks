@@ -4,6 +4,7 @@ use crate::{
     desktop_notifications::DesktopNotifications,
     notification_content::{NotificationDetail, NotificationText},
 };
+#[cfg(target_os = "linux")]
 use dbus::{
     arg::{PropMap, Variant},
     channel::Sender,
@@ -15,6 +16,7 @@ use std::sync::{
 use tauri::{Emitter, Manager};
 
 // AppImage managers may rename the desktop entry; include the launched identity.
+#[cfg(target_os = "linux")]
 fn desktop_ids() -> Vec<String> {
     let mut ids = vec![
         "dev.anuness.elotalks.desktop".into(),
@@ -34,6 +36,7 @@ fn desktop_ids() -> Vec<String> {
     ids
 }
 
+#[cfg(target_os = "linux")]
 fn send_badge(connection: &dbus::blocking::Connection, total: u64) {
     for id in desktop_ids() {
         let mut properties = PropMap::new();
@@ -50,6 +53,7 @@ fn send_badge(connection: &dbus::blocking::Connection, total: u64) {
 }
 
 pub fn clear_desktop_badge() {
+    #[cfg(target_os = "linux")]
     if let Ok(connection) = dbus::blocking::Connection::new_session() {
         send_badge(&connection, 0);
     }
@@ -73,6 +77,7 @@ impl Default for AccountEvents {
         let badge_count = Arc::new(AtomicU64::new(u64::MAX));
         let count = badge_count.clone();
         let (badge_wake, receiver) = mpsc::sync_channel(1);
+        #[cfg(target_os = "linux")]
         std::thread::spawn(move || {
             let connection = dbus::blocking::Connection::new_session().ok();
             while receiver.recv().is_ok() {
@@ -80,6 +85,12 @@ impl Default for AccountEvents {
                     let total = count.load(Ordering::Relaxed);
                     send_badge(connection, total);
                 }
+            }
+        });
+        #[cfg(windows)]
+        std::thread::spawn(move || {
+            while receiver.recv().is_ok() {
+                let _ = count.load(Ordering::Relaxed);
             }
         });
         Self {
@@ -269,7 +280,7 @@ fn post_notification(app: &tauri::AppHandle, account: &str, text: NotificationTe
     let account = account.to_owned();
     let dispatcher = handle.clone();
     let _ = dispatcher.run_on_main_thread(move || {
-        gtk::glib::MainContext::default().spawn_local(async move {
+        crate::platform::spawn_local(async move {
             let result = send_desktop_notification(&handle, &account, text).await;
             {
                 let events = handle.state::<AccountEvents>();

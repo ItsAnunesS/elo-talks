@@ -5,6 +5,12 @@ mod desktop_identity;
 mod ipc;
 #[path = "../src/launcher.rs"]
 mod launcher;
+#[path = "../src/launcher_state.rs"]
+mod launcher_state;
+// This isolated fixture imports only a subset of the production OS adapters.
+#[allow(dead_code)]
+#[path = "../src/platform.rs"]
+mod platform;
 use gtk::prelude::*;
 use serde_json::json;
 use std::{

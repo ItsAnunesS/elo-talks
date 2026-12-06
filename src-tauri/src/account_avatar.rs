@@ -1,5 +1,8 @@
 //! Bounded self-avatar adapter with an optional cache inside the unlocked vault.
+#[cfg(windows)]
+use crate::windows::images as glib;
 use crate::{account_events::AccountEvents, account_runtime::AvatarState};
+#[cfg(target_os = "linux")]
 use gtk::{gdk_pixbuf::PixbufLoader, glib, prelude::*};
 
 use tauri::{Emitter, Manager};
@@ -166,6 +169,7 @@ fn eligible_image_resource(uri: &str) -> bool {
         && url.host_str().is_some()
 }
 
+#[cfg(target_os = "linux")]
 pub fn normalized_image(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return None;
@@ -402,7 +406,7 @@ pub fn attach(view: &tauri::Webview, app: &tauri::AppHandle, id: &str) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     #[test]
@@ -483,4 +487,17 @@ mod tests {
         assert!(candidate(&"x".repeat(50_001)).is_none());
         assert!(candidate(r#"{"source":"x","png":42}"#).is_none());
     }
+}
+
+#[cfg(windows)]
+pub fn normalized_image(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
+    let pixels = crate::windows::images::decode(bytes)?;
+    let png = crate::windows::images::encode(&pixels).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        glib::base64_encode(&png)
+    ))
 }

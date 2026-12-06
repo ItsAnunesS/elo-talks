@@ -1,4 +1,8 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        tauri_build::build();
+        return;
+    }
     let resource =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("desktop.gresource");
     for file in [

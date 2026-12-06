@@ -1,11 +1,14 @@
 //! Native, account-scoped consent. No page script can grant device access.
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::cell::RefCell;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 use std::{
-    cell::RefCell,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use tauri_runtime_cef::{
     cef::{self, *},
@@ -38,7 +41,9 @@ pub struct AccountPermissions {
     path: PathBuf,
     state: Mutex<State>,
 }
+#[cfg(target_os = "linux")]
 thread_local! { static PARENT: RefCell<Option<gtk::glib::WeakRef<gtk::Window>>> = const { RefCell::new(None) }; }
+#[cfg(target_os = "linux")]
 pub fn set_parent(window: &gtk::Window) {
     PARENT.with(|parent| *parent.borrow_mut() = Some(window.downgrade()));
 }
@@ -157,7 +162,46 @@ impl AccountPermissions {
         state.pending = true;
         let generation = state.generation;
         drop(state);
+        #[cfg(windows)]
+        {
+            let permissions = self.clone();
+            std::thread::spawn(move || {
+                let allow = crate::windows::ui::ask_media(
+                    &name,
+                    request.permissions & AUDIO != 0,
+                    request.permissions & VIDEO != 0,
+                );
+                let mut state = permissions.state.lock().unwrap();
+                state.pending = false;
+                if state.generation != generation || !valid(&request) {
+                    return;
+                }
+                let mut next = state.saved.clone();
+                let choice = if allow {
+                    Decision::Allow
+                } else {
+                    Decision::Block
+                };
+                if request.permissions & AUDIO != 0 {
+                    next.microphone = choice;
+                }
+                if request.permissions & VIDEO != 0 {
+                    next.camera = choice;
+                }
+                if crate::storage::write(&permissions.path, &next).is_err() {
+                    request.respond(0);
+                    return;
+                }
+                state.saved = next.clone();
+                drop(state);
+                apply(&request.browser, &next);
+                let mask = if allow { request.permissions } else { 0 };
+                request.respond(mask);
+            });
+        }
+        #[cfg(target_os = "linux")]
         let permissions = self.clone();
+        #[cfg(target_os = "linux")]
         gtk::glib::MainContext::default().spawn_local(async move {
             let devices = match request.permissions { AUDIO => "microphone", VIDEO => "camera", _ => "microphone and camera" };
             let dialog = gtk::AlertDialog::builder().message(format!("Allow {devices} for {name}?"))
@@ -193,6 +237,11 @@ impl AccountPermissions {
         });
     }
 }
+#[cfg(windows)]
+pub fn set_parent(window: isize) {
+    crate::windows::ui::set_parent(window);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

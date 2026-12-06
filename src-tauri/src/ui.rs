@@ -6,6 +6,7 @@ use crate::{
     ui_layout,
 };
 use anyhow::Result;
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
@@ -92,64 +93,85 @@ async fn choose_backup(
     export: bool,
 ) -> Result<Option<String>, String> {
     local(&webview)?;
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        let parent = handle
-            .get_window("main")
-            .and_then(|window| window.gtk_window().ok());
-        let dialog = gtk::FileDialog::builder()
-            .title(if export {
-                "Export encrypted backup"
-            } else {
-                "Import encrypted backup"
-            })
-            .modal(true)
-            .build();
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Elo Talks encrypted backup"));
-        filter.add_pattern("*.elobackup");
-        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        dialog.set_filters(Some(&filters));
-        if export {
-            dialog.set_initial_name(Some(&format!(
-                "elo-talks-{}.elobackup",
-                uuid::Uuid::new_v4()
-            )));
-        }
-        gtk::glib::MainContext::default().spawn_local(async move {
-            let result = if export {
-                dialog.save_future(parent.as_ref()).await
-            } else {
-                dialog.open_future(parent.as_ref()).await
-            };
-            let path = match result {
-                Ok(file) => file
-                    .path()
-                    .map(|path| Some(path.to_string_lossy().into_owned()))
-                    .ok_or_else(|| "Choose a local backup file".to_string()),
-                Err(error)
-                    if error.matches(gtk::DialogError::Dismissed)
-                        || error.matches(gtk::DialogError::Cancelled) =>
-                {
-                    Ok(None)
-                }
-                Err(_) => Err(
-                    "The file chooser could not open. Check your desktop file portal.".to_string(),
-                ),
-            };
-            let _ = sender.send(path);
-        });
-    })
-    .map_err(|_| "Could not open the file chooser".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        receiver
-            .recv()
-            .map_err(|_| "File chooser closed".to_string())?
-    })
-    .await
-    .map_err(|_| "File chooser failed".to_string())?
+    #[cfg(windows)]
+    {
+        let title = if export {
+            "Export encrypted backup"
+        } else {
+            "Import encrypted backup"
+        };
+        let name = format!("elo-talks-{}.elobackup", uuid::Uuid::new_v4());
+        let _ = app;
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::windows::ui::choose_file(export, title, &name, "elobackup")
+        })
+        .await
+        .map_err(|_| "File dialog unavailable".to_string())?
+        .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let parent = handle
+                .get_window("main")
+                .and_then(|window| window.gtk_window().ok());
+            let dialog = gtk::FileDialog::builder()
+                .title(if export {
+                    "Export encrypted backup"
+                } else {
+                    "Import encrypted backup"
+                })
+                .modal(true)
+                .build();
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("Elo Talks encrypted backup"));
+            filter.add_pattern("*.elobackup");
+            let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            dialog.set_filters(Some(&filters));
+            if export {
+                dialog.set_initial_name(Some(&format!(
+                    "elo-talks-{}.elobackup",
+                    uuid::Uuid::new_v4()
+                )));
+            }
+            gtk::glib::MainContext::default().spawn_local(async move {
+                let result = if export {
+                    dialog.save_future(parent.as_ref()).await
+                } else {
+                    dialog.open_future(parent.as_ref()).await
+                };
+                let path = match result {
+                    Ok(file) => file
+                        .path()
+                        .map(|path| Some(path.to_string_lossy().into_owned()))
+                        .ok_or_else(|| "Choose a local backup file".to_string()),
+                    Err(error)
+                        if error.matches(gtk::DialogError::Dismissed)
+                            || error.matches(gtk::DialogError::Cancelled) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(_) => Err(
+                        "The file chooser could not open. Check your desktop file portal."
+                            .to_string(),
+                    ),
+                };
+                let _ = sender.send(path);
+            });
+        })
+        .map_err(|_| "Could not open the file chooser".to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            receiver
+                .recv()
+                .map_err(|_| "File chooser closed".to_string())?
+        })
+        .await
+        .map_err(|_| "File chooser failed".to_string())?
+    }
 }
 
 #[tauri::command]
@@ -288,7 +310,7 @@ async fn test_notification(webview: tauri::Webview, app: tauri::AppHandle) -> Re
     let (sender, receiver) = mpsc::sync_channel(1);
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        gtk::glib::MainContext::default().spawn_local(async move {
+        crate::platform::spawn_local(async move {
             let result = account_events::send_desktop_notification(
                 &handle,
                 "test",
@@ -495,22 +517,44 @@ fn sync_accounts(
                 })
                 .on_download(|_, event| match event {
                     tauri::webview::DownloadEvent::Requested { destination, .. } => {
-                        let dialog = gtk::FileDialog::builder()
-                            .title("Export file — the copy will be outside the vault")
-                            .modal(true)
-                            .build();
-                        if let Some(name) = destination.file_name().and_then(|n| n.to_str()) {
-                            dialog.set_initial_name(Some(name));
-                        }
-                        if let Ok(file) = gtk::glib::MainContext::default()
-                            .block_on(dialog.save_future(None::<&gtk::Window>))
+                        #[cfg(windows)]
                         {
-                            if let Some(path) = file.path() {
-                                *destination = path;
-                                return true;
+                            let name = destination
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("download");
+                            match crate::windows::ui::choose_file(
+                                true,
+                                "Export file - the copy will be outside the vault",
+                                name,
+                                "",
+                            ) {
+                                Ok(Some(path)) => {
+                                    *destination = path;
+                                    true
+                                }
+                                _ => false,
                             }
                         }
-                        false
+                        #[cfg(target_os = "linux")]
+                        {
+                            let dialog = gtk::FileDialog::builder()
+                                .title("Export file - the copy will be outside the vault")
+                                .modal(true)
+                                .build();
+                            if let Some(name) = destination.file_name().and_then(|n| n.to_str()) {
+                                dialog.set_initial_name(Some(name));
+                            }
+                            if let Ok(file) = gtk::glib::MainContext::default()
+                                .block_on(dialog.save_future(None::<&gtk::Window>))
+                            {
+                                if let Some(path) = file.path() {
+                                    *destination = path;
+                                    return true;
+                                }
+                            }
+                            false
+                        }
                     }
                     tauri::webview::DownloadEvent::Finished { .. } => true,
                     _ => false,
@@ -637,20 +681,25 @@ pub fn run_with_account_setup(
         ])
         .setup(move |app| {
             crate::process_security::protect_secrets()?;
-            let shutdown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            signal_hook::flag::register(libc::SIGTERM, shutdown.clone())?;
-            let exit_handle = app.handle().clone();
-            gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
-                if shutdown.load(std::sync::atomic::Ordering::Relaxed) {
-                    for window in exit_handle.windows().values() {
-                        let _ = window.hide();
+            #[cfg(windows)]
+            crate::windows::ui::monitor_shutdown(app.handle())?;
+            #[cfg(target_os = "linux")]
+            {
+                let shutdown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                signal_hook::flag::register(libc::SIGTERM, shutdown.clone())?;
+                let exit_handle = app.handle().clone();
+                gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
+                    if shutdown.load(std::sync::atomic::Ordering::Relaxed) {
+                        for window in exit_handle.windows().values() {
+                            let _ = window.hide();
+                        }
+                        exit_handle.exit(0);
+                        gtk::glib::ControlFlow::Break
+                    } else {
+                        gtk::glib::ControlFlow::Continue
                     }
-                    exit_handle.exit(0);
-                    gtk::glib::ControlFlow::Break
-                } else {
-                    gtk::glib::ControlFlow::Continue
-                }
-            });
+                });
+            }
             let geometry = crate::window_state::load(&profile);
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Elo Talks")
@@ -660,9 +709,15 @@ pub fn run_with_account_setup(
                 .maximized(geometry.maximized)
                 .min_inner_size(900., 640.)
                 .build()?;
+            #[cfg(target_os = "linux")]
             crate::desktop_identity::apply(&window.gtk_window()?)?;
+            #[cfg(windows)]
+            crate::desktop_identity::apply(&window)?;
             crate::window_state::attach(&window, profile.join("window.json"), geometry);
+            #[cfg(target_os = "linux")]
             crate::account_permissions::set_parent(&window.gtk_window()?.upcast());
+            #[cfg(windows)]
+            crate::account_permissions::set_parent(window.hwnd()?.0 as isize);
             let local = WebviewBuilder::new("main", WebviewUrl::App("index.html".into()))
                 .browser_runtime_style(crate::account_browser::EMBEDDED_STYLE)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -712,6 +767,9 @@ pub fn run_with_account_setup(
                     _ => {}
                 })
                 .build(app);
+            #[cfg(windows)]
+            let tray_ok = tray.is_ok();
+            #[cfg(target_os = "linux")]
             let tray_ok = tray.is_ok()
                 && dbus::blocking::Connection::new_session()
                     .ok()
@@ -734,35 +792,64 @@ pub fn run_with_account_setup(
             app.state::<AccountEvents>().runtime.lock().unwrap().focused =
                 window.is_focused().unwrap_or(false);
             account_events::publish(app.handle());
-            let drop_handle = handle.clone();
-            let drop_widget = window
-                .gtk_window()?
-                .child()
-                .ok_or_else(|| anyhow::anyhow!("Account drop area unavailable"))?;
-            crate::account_attachments::install_native_drop(
-                &drop_widget,
-                move |paths, position| {
-                    let selected = drop_handle
+            #[cfg(target_os = "linux")]
+            {
+                let drop_handle = handle.clone();
+                let drop_widget = window
+                    .gtk_window()?
+                    .child()
+                    .ok_or_else(|| anyhow::anyhow!("Account drop area unavailable"))?;
+                crate::account_attachments::install_native_drop(
+                    &drop_widget,
+                    move |paths, position| {
+                        let selected = drop_handle
+                            .state::<AccountEvents>()
+                            .runtime
+                            .lock()
+                            .unwrap()
+                            .selected
+                            .clone();
+                        let Some(id) = selected else {
+                            return false;
+                        };
+                        let transfer = drop_handle
+                            .state::<UiState>()
+                            .attachments
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .cloned();
+                        transfer.is_some_and(|transfer| transfer.drop_at(paths, position))
+                    },
+                );
+            }
+            window.on_window_event(move |event| {
+                #[cfg(windows)]
+                if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
+                    paths,
+                    position,
+                }) = event
+                {
+                    let selected = handle
                         .state::<AccountEvents>()
                         .runtime
                         .lock()
                         .unwrap()
                         .selected
                         .clone();
-                    let Some(id) = selected else {
-                        return false;
-                    };
-                    let transfer = drop_handle
-                        .state::<UiState>()
-                        .attachments
-                        .lock()
-                        .unwrap()
-                        .get(&id)
-                        .cloned();
-                    transfer.is_some_and(|transfer| transfer.drop_at(paths, position))
-                },
-            );
-            window.on_window_event(move |event| {
+                    if let Some(id) = selected {
+                        let transfer = handle
+                            .state::<UiState>()
+                            .attachments
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .cloned();
+                        if let Some(transfer) = transfer {
+                            transfer.drop_at(paths.clone(), *position);
+                        }
+                    }
+                }
                 if let tauri::WindowEvent::Focused(focused) = event {
                     {
                         let events = handle.state::<AccountEvents>();

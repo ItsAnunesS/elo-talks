@@ -86,7 +86,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod glib_regression {
     use gtk::glib::prelude::ToVariant;
     #[test]
