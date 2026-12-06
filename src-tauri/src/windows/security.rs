@@ -1,6 +1,10 @@
 //! Current-user ACLs and DPAPI. No machine-wide or plaintext secret fallback.
 use anyhow::{ensure, Context, Result};
-use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    os::windows::ffi::OsStrExt,
+    path::{Component, Path, Prefix},
+};
 use windows_sys::Win32::{
     Foundation::*,
     Security::{Authorization::*, *},
@@ -8,6 +12,29 @@ use windows_sys::Win32::{
 };
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain(Some(0)).collect()
+}
+pub fn file_path(path: &Path) -> Result<Vec<u16>> {
+    // Keep filesystem operations independent of MAX_PATH without resolving links
+    // or requiring an atomic replacement destination to exist.
+    let absolute = std::path::absolute(path)?;
+    match absolute.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _) => Ok(wide(&absolute)),
+            Prefix::Disk(_) => {
+                let mut extended = OsString::from(r"\\?\");
+                extended.push(&absolute);
+                Ok(wide(extended))
+            }
+            Prefix::UNC(_, _) => {
+                let mut extended = wide(r"\\?\UNC\");
+                extended.pop();
+                extended.extend_from_slice(&wide(&absolute)[2..]);
+                Ok(extended)
+            }
+            _ => anyhow::bail!("Unsupported local filesystem path"),
+        },
+        _ => anyhow::bail!("Absolute local filesystem path required"),
+    }
 }
 pub struct Handle(pub HANDLE);
 impl Handle {
@@ -103,20 +130,21 @@ pub fn protect(path: &Path) -> Result<()> {
             && present != 0,
         "Windows access controls unavailable"
     );
-    let name = wide(path);
+    let name = file_path(path)?;
+    let status = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl,
+            std::ptr::null_mut(),
+        )
+    };
     ensure!(
-        unsafe {
-            SetNamedSecurityInfoW(
-                name.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                acl,
-                std::ptr::null_mut(),
-            )
-        } == ERROR_SUCCESS,
-        "Could not protect local application data"
+        status == ERROR_SUCCESS,
+        "Could not protect local application data (Windows error {status})"
     );
     Ok(())
 }

@@ -41,8 +41,8 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 pub fn replace(from: &Path, to: &Path, overwrite: bool) -> Result<()> {
-    let from = crate::windows::security::wide(from);
-    let to = crate::windows::security::wide(to);
+    let from = crate::windows::security::file_path(from)?;
+    let to = crate::windows::security::file_path(to)?;
     let flags = MOVEFILE_WRITE_THROUGH
         | if overwrite {
             MOVEFILE_REPLACE_EXISTING
@@ -81,6 +81,23 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_state_and_atomic_replacement_support_long_backup_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root
+            .path()
+            .join("synthetic-profile-directory".repeat(5))
+            .join("synthetic-backup-staging".repeat(5));
+        assert!(directory.as_os_str().len() > 260);
+        private_dir(&directory).unwrap();
+        let state = directory.join("state.json");
+        write(&state, &"first synthetic value").unwrap();
+        write(&state, &"replacement synthetic value").unwrap();
+        assert_eq!(
+            read::<String>(&state).unwrap(),
+            "replacement synthetic value"
+        );
+    }
     #[test]
     fn replacement_is_atomic_and_oversized_writes_preserve_state() {
         let root = tempfile::tempdir().unwrap();

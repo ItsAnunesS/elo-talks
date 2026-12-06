@@ -103,7 +103,8 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         "synthetic test password 4381",
         "synthetic backup password 4381",
         cancel.clone(),
-    )?;
+    )
+    .context("Synthetic backup export failed")?;
     let restored = base.with_extension("restored");
     crate::storage::private_dir(&restored)?;
     let prepared = crate::backup::prepare_restore(
@@ -111,15 +112,21 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         &destination,
         "synthetic backup password 4381",
         cancel,
-    )?;
-    crate::backup::install_restore(&restored, &prepared)?;
+    )
+    .context("Synthetic backup preparation failed")?;
+    crate::backup::install_restore(&restored, &prepared)
+        .context("Synthetic backup installation failed")?;
     let mut vault = crate::vault::Vault::new(restored, &runtime.with_extension("restored"))?;
-    vault.unlock("password", "synthetic test password 4381", "")?;
+    vault
+        .unlock("password", "synthetic backup password 4381", "")
+        .context("Restored synthetic vault unlock failed")?;
     ensure!(
         std::fs::read(vault.mount.join("session.txt"))? == needle,
         "Encrypted backup did not restore the session"
     );
-    vault.unmount()?;
+    vault
+        .unmount()
+        .context("Restored synthetic vault closure failed")?;
     eprintln!("PASS: encrypted vault, busy-handle recovery, sandboxed browser, remount and backup restore");
     Ok(())
 }
