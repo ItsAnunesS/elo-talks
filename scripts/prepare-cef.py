@@ -10,13 +10,13 @@ import tempfile
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-NAME = "cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2"
-SHA256 = "600ac0b8f37cb953f884e7c89998a6c200d24959aa74820ad431b61d5ebcf360"
-SIZE = 333351579
+NAME = "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2"
+SHA256 = "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085"
+SIZE = 339832832
 METADATA = {
-    "last_modified": "2026-11-07T04:05:55.774000Z",
+    "last_modified": "2026-12-03T04:18:57.332000Z",
     "name": NAME,
-    "sha1": "cacfbb7d7261fea682fb67c108de7e4347519ff7",
+    "sha1": "8254a68ce46a6eff19c76ad964dcab5f5d50b02d",
     "size": SIZE,
     "type": "minimal",
 }

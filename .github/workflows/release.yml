@@ -37,9 +37,9 @@ jobs:
           path: dist
       - name: Validate producer files and combine platform checksums
         run: python3 scripts/combine-release-checksums.py
-      - uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: "v2.6.1"
+          cosign-release: "v3.1.6"
       - name: Sign checksums and build provenance
         run: cosign sign-blob --new-bundle-format --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - name: Verify signature with the bundled updater

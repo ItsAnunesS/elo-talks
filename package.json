@@ -8,7 +8,7 @@
     "test:ui": "node tests/ui.spec.cjs"
   },
   "devDependencies": {
-    "playwright": "1.62.1",
-    "prettier": "3.6.2"
+    "playwright": "1.65.2",
+    "prettier": "3.10.2"
   }
 }

@@ -51,7 +51,7 @@ async (source) => {
       if (length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a)
         return [view.getUint32(16), view.getUint32(20)];
       if (length >= 4 && bytes[0] === 255 && bytes[1] === 216) {
-        for (let pos = 2; pos + 9 < length; ) {
+        for (let pos = 2; pos + 9 < length;) {
           if (bytes[pos++] !== 255) return null;
           while (bytes[pos] === 255) pos++;
           const marker = bytes[pos++];

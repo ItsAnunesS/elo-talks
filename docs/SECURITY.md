@@ -119,7 +119,7 @@ There is no security certification or promise of vulnerability-free libraries. R
 ## Dependency advisories
 
 The former GTK3/GLib 0.18.5 chain required the reviewed `RUSTSEC-2024-0429`
-backport in `vendor/glib`. The CEF/GTK4 graph uses upstream GLib 0.22.10; the
+backport in `vendor/glib`. The CEF/GTK4 graph uses upstream GLib 0.22.11; the
 historical patch checksum and the runtime regression remain tested. The legacy
 patch is not selected by the new dependency graph. New unsoundness advisories
 still block publication.
@@ -130,19 +130,35 @@ The lockfile includes `cookie` 0.18.3 and `url` 2.5.9, fixing
 `RUSTSEC-2026-0594` and `RUSTSEC-2026-0592`. The latter also requires
 `form_urlencoded` 1.2.3. These patch updates introduce no audit exception.
 
-The helper is built from a pinned gocryptfs 2.6.1 revision with explicit updates to `x/crypto`, `x/sys`, and `x/term`. Its crypto, content, and filename tests run before packaging. `govulncheck` uses the same build tags: an OpenPGP advisory exists in x/crypto, but that package is neither imported nor reachable. No Go audit exception is used. Packaging tool versions and checksums are pinned; a changed mutable download must fail verification until reviewed.
+The helper is built from a pinned gocryptfs 2.7.0 revision with explicit updates to `go-fuse`, `pflag`, `x/crypto`, `x/sys`, `x/term`, and `x/text`. Its crypto, content, and filename tests run before packaging. `govulncheck` uses the same build tags and checks reachable code. No Go audit exception is used. Packaging tool versions and checksums are pinned; a changed mutable download must fail verification until reviewed.
 
 The local `tauri-runtime-cef` 3.0.0-alpha.7 source comes from upstream commit
 `81bfb7ca8f1a17be1e48c9b0d167c77b2137f9d3`. Its focused patch rejects remote
 page fullscreen in windows containing multiple child views, preserving trusted
-account and vault controls. Its CEF bindings are updated to 156.4.0 and the
-runtime is pinned to CEF 156.0.26 / Chromium 156.0.8078.88 with an archive SHA-256.
+account and vault controls. Its CEF bindings are updated to 158.1.0 and the
+runtime is pinned to CEF 158.0.7 / Chromium 158.0.8127.108 with an archive SHA-256.
 The adapter also rejects invalid request headers without panicking; shared
 regressions exercise that boundary. Navigation requested during browser startup
 replaces the deferred initial destination and still waits for document-start
 script registration, preventing a late initial load from cancelling the account.
 Both upstream runtime licenses are retained
 and bundled.
+
+Dependency refresh for the planned 0.6 series uses Rust 1.100.1, Go 1.27.4,
+AES-GCM 0.11.1, Argon2 0.6.0 and the operating system CSPRNG through rand 0.10.4.
+The vault KDF parameters, authenticated contexts and backup format remain unchanged.
+Fixed regression vectors generated with AES-GCM 0.10.3 and Argon2 0.5.3 check
+existing envelope decryption and byte-compatible backup records. They do not
+replace restoring a real backup on a separate authorized test computer.
+
+The optional HTTPS client uses reqwest 0.13 with Rustls platform certificate
+verification. Explicit extra CA certificates remain supported; HTTPS-only requests,
+certificate verification and redirect rejection remain enforced.
+
+Windows build inputs pin OpenSSL 4.1.1 and NASM 3.02; installer scripts select
+WiX 7.0.1. Extracted helper inputs carry their archive digest; a previous or
+unrecognized extraction is rejected instead of being relabeled as the new version.
+The Windows workflow must validate the complete helper and installer builds.
 
 The build-only `phf_generator` 0.8.0 source is retained from upstream commit
 `81c7cc5b48649108428671d3b8ad151f6fbdb359`, with only its `rand` requirement

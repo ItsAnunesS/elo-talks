@@ -5,6 +5,8 @@ import tempfile
 import unittest
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -18,9 +20,41 @@ def load(name, filename):
 
 installer = load("windows_installer", "windows_installer.py")
 checksums = load("combined_checksums", "combine-release-checksums.py")
+dependencies = load("windows_dependencies", "prepare-windows-dependencies.py")
 
 
 class WindowsPackagingTests(unittest.TestCase):
+    def test_dependency_cache_rejects_sources_from_previous_pins(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            archive = root / "input.zip"
+            with zipfile.ZipFile(archive, "w") as source:
+                source.writestr("include/version.h", "synthetic dependency")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            destination = root / "extracted"
+            with (
+                patch.object(dependencies, "BASE", root),
+                patch.dict(dependencies.INPUTS, {"input.zip": ("unused", digest)}),
+                patch.object(dependencies, "fetch", return_value=archive) as fetch,
+            ):
+                dependencies.unpack("input.zip", destination)
+                self.assertEqual(
+                    (destination / "include/version.h").read_text(),
+                    "synthetic dependency",
+                )
+                dependencies.unpack("input.zip", destination)
+                fetch.assert_called_once()
+                dependencies.INPUTS["input.zip"] = ("unused", "0" * 64)
+                with self.assertRaisesRegex(
+                    RuntimeError, "Unrecognized dependency cache"
+                ):
+                    dependencies.unpack("input.zip", destination)
+                (destination / ".elo-input-sha256").unlink()
+                with self.assertRaisesRegex(
+                    RuntimeError, "Unrecognized dependency cache"
+                ):
+                    dependencies.unpack("input.zip", destination)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

@@ -12,9 +12,9 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = ROOT / "target/windows-dependencies"
 INPUTS = {
-    "nasm-2.16.03-win64.zip": (
-        "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip",
-        "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6",
+    "nasm-3.02-win64.zip": (
+        "https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-win64.zip",
+        "161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7",
     ),
     "cppcryptfs-src.tar.gz": (
         "https://codeload.github.com/bailey27/cppcryptfs/tar.gz/refs/tags/v1.4.5.2",
@@ -24,9 +24,9 @@ INPUTS = {
         "https://codeload.github.com/Tencent/rapidjson/tar.gz/297637bc0a0f00dc504dbc1a47ebdaa577f8ae19",
         "104f57d1512da80740a3eca7d7b2acee7f749d79dbf15328ad1869c5c962011b",
     ),
-    "openssl-3.5.9.tar.gz": (
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
-        "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+    "openssl-4.1.1.tar.gz": (
+        "https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz",
+        "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62",
     ),
     "dokany-source.tar.gz": (
         "https://codeload.github.com/dokan-dev/dokany/tar.gz/refs/tags/v2.3.1.1000",
@@ -72,7 +72,14 @@ def fetch(name):
 
 
 def unpack(name, destination):
+    digest = INPUTS[name][1]
+    marker = destination / ".elo-input-sha256"
     if destination.exists():
+        if not marker.is_file() or marker.read_text().strip() != digest:
+            raise RuntimeError(
+                f"Unrecognized dependency cache: {destination}. "
+                "Preserve it and retry with a clean target directory."
+            )
         return destination
     archive = fetch(name)
     with tempfile.TemporaryDirectory(dir=BASE) as temporary:
@@ -97,6 +104,7 @@ def unpack(name, destination):
             if len(directories) != 1 or not directories[0].is_dir():
                 raise RuntimeError("Unexpected source archive layout")
             shutil.copytree(directories[0], destination)
+    marker.write_text(digest + "\n")
     return destination
 
 
@@ -215,10 +223,10 @@ const wchar_t* GetNamedPipeName(bool check_env)""",
 
 def prepare():
     BASE.mkdir(parents=True, exist_ok=True)
-    unpack("nasm-2.16.03-win64.zip", BASE / "nasm")
+    unpack("nasm-3.02-win64.zip", BASE / "nasm")
     source = unpack("cppcryptfs-src.tar.gz", BASE / "cppcryptfs")
     rapid = unpack("rapidjson-src.tar.gz", BASE / "rapidjson")
-    openssl = unpack("openssl-3.5.9.tar.gz", BASE / "openssl")
+    openssl = unpack("openssl-4.1.1.tar.gz", BASE / "openssl")
     sdk = unpack("dokan.zip", BASE / "dokan-sdk")
     dokan_source = unpack("dokany-source.tar.gz", BASE / "dokany")
     include = BASE / "dokan-include"

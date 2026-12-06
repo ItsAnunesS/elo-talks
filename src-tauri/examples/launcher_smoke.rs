@@ -166,10 +166,7 @@ fn main() {
                     found |= click(&widget, action, installing);
                     child = widget.next_sibling();
                 }
-                if found {
-                    return true;
-                }
-                false
+                found
             }
             if !gtk::Window::list_toplevels()
                 .iter()

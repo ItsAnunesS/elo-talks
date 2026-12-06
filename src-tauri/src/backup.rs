@@ -99,7 +99,7 @@ impl<T: Write> Frames<T> {
         let encrypted = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: bytes,
                     aad: &self.header,
@@ -130,7 +130,7 @@ impl<T: Read> Frames<T> {
         Ok(Zeroizing::new(
             self.cipher
                 .decrypt(
-                    Nonce::from_slice(&nonce),
+                    &Nonce::from(nonce),
                     Payload {
                         msg: &bytes,
                         aad: &self.header,
@@ -719,6 +719,21 @@ mod tests {
         assert_eq!(chromium_session, b"new chromium session");
         assert_eq!(actual_catalog, catalog);
         assert_eq!(actual_session, b"synthetic session marker");
+    }
+    #[test]
+    fn preserves_frames_created_with_previous_aes_gcm() {
+        // Generated with aes-gcm 0.10.3, the version used before the dependency update.
+        let bytes = hex::decode(
+            "0000002462d9d2bfd655aedf69cbc2406801e3fcb12c24372f283fd9dc05e96f252f004d9beef622",
+        )
+        .unwrap();
+        let key: Vec<u8> = (0..32).collect();
+        let header = b"legacy-header".to_vec();
+        let mut reader = Frames::new(Cursor::new(&bytes), &key, header.clone()).unwrap();
+        assert_eq!(&*reader.read().unwrap(), b"legacy-backup-record");
+        let mut writer = Frames::new(Vec::new(), &key, header).unwrap();
+        writer.write(b"legacy-backup-record").unwrap();
+        assert_eq!(writer.io, bytes);
     }
     #[test]
     fn frames_reject_reordering_tampering_header_changes_and_oversized_allocations() {

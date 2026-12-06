@@ -1,5 +1,5 @@
-FROM golang:1.26.10-trixie AS go
-FROM rust:1.99.1-trixie AS rust
+FROM golang:1.27.4-trixie AS go
+FROM rust:1.100.1-trixie AS rust
 FROM ubuntu:24.04
 COPY --from=rust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENV DEBIAN_FRONTEND=noninteractive

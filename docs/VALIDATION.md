@@ -2,6 +2,59 @@
 
 This document distinguishes completed checks from outstanding acceptance criteria. A successful build does not certify WhatsApp compatibility or package security.
 
+## Dependency refresh for the planned 0.6 series - 2026-12-06
+
+The production dependency graph and build inputs were checked against upstream
+registries and release metadata. The refresh includes CEF 158.0.7 / Chromium
+158.0.8127.108 with matching 158.1.0 Rust bindings and separately verified Linux
+and Windows archive SHA-256 pins; Rust 1.100.1; Go 1.27.4; gocryptfs 2.7.0;
+AES-GCM 0.11.1; Argon2 0.6.0; rand 0.10.4; reqwest 0.13.5; Secret Service 6.0.0;
+Playwright 1.65.2; Prettier 3.10.2; and updated updater modules and CI actions.
+Windows inputs use OpenSSL 4.1.1, NASM 3.02, WiX 7.0.1 and Python 3.15.2.
+Dokany, cppcryptfs and the reviewed RapidJSON revision were already current.
+
+Tauri's CEF integration still requires its existing 3.0 alpha releases. A stable
+Tauri 2 downgrade would remove the required runtime integration. Transitive
+versions remain subject to upstream contracts: crypto-common requires exactly
+generic-array 0.14.7, and cfg-expr requires exactly target-lexicon 0.13.5.
+The AppImage plugin has no stable release and retains its existing upstream
+continuous channel with a refreshed SHA-256 verified against the release asset
+metadata. The old digest correctly rejected the replaced upstream asset before
+this refresh. Newer winit betas are not part of this stable dependency refresh.
+Historical security backports and the local CEF runtime fixes are preserved.
+
+Completed in Docker with only the repository mounted:
+
+- Linux all-target type checking, Clippy with warnings denied and 84 Rust tests,
+  including fixed compatibility vectors generated with AES-GCM 0.10.3 and Argon2 0.5.3. Four existing
+  host/service-dependent integration tests remain ignored.
+- Windows x64 cross-checking and Clippy for the library, tests and native smoke
+  example. Cross-checking does not execute those tests or produce accepted installers.
+- All nine native regression fixtures compiled with the new CEF. The isolated
+  D-Bus notification fixture and all seven GTK launcher scenarios passed.
+- A clean Dockerfile.cef image built with refreshed toolchains and current Ubuntu
+  24.04 repository packages.
+- 27 Python regressions, including rejection of stale or unidentified Windows
+  dependency extraction caches; Python, Rust and JavaScript formatting checks.
+- AppImage bundler downloads passed their checksum checks after refreshing the
+  upstream plugin pin. The updater module cache passed go mod verify.
+- Updater tests, including the network/signature fixture, and gocryptfs crypto,
+  content and filename tests. Both helpers were rebuilt and their reachable-code
+  govulncheck scans found no vulnerabilities. npm audit also found none.
+- RustSec scanning completed with the existing historical GLib exception and no
+  new exceptions. Five unmaintained-library warnings remain visible.
+
+The UI workflow was attempted with Playwright 1.65.2. Chromium could not initialize
+its required sandbox as an unprivileged user in this Docker environment. No
+sandbox setting, host policy or test assertion was weakened. Full native CEF
+execution, FUSE/keyring/hardware acceptance, real WhatsApp sessions, packaged
+AppImage updates and complete Windows helper/MSI/EXE acceptance remain pending.
+A supplementary exhaustive Go update listing hit transient DNS timeouts after
+the module update, tests and vulnerability scans had already completed.
+
+No installed application profiles, credentials or conversations were accessed.
+No version-series reset, commit, push or release publication was performed.
+
 ## System NSS modules during packaging - 2026-11-28
 
 Run `46160013574`, source `50343ce`, passed all test stages, including native

@@ -169,9 +169,9 @@ WhatsApp linking, device permissions, desktop notification delivery, sleep/resum
 and upgrading a real installation still need acceptance on the target Windows PC.
 
 For a local Windows build, install the pinned Rust toolchain, Visual Studio 2022
-with C++/MFC and Spectre-mitigated libraries, Perl/NASM, Python 3.12, Go 1.27.4 and
+with C++/MFC and Spectre-mitigated libraries, Perl/NASM, Python 3.15.2, Go 1.27.4 and
 a .NET SDK. The scripts fetch checksum-pinned CEF, cppcryptfs, Dokany, OpenSSL and
-RapidJSON inputs. WiX 6.0.2 is used for MSI/EXE authoring; its
+RapidJSON inputs. WiX 7.0.1 is used for MSI/EXE authoring; its
 [commercial-use conditions](https://docs.firegiant.com/wix/osmf/) apply where relevant.
 
 ```powershell

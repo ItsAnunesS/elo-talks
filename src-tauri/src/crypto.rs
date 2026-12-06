@@ -4,7 +4,7 @@ use aes_gcm::{
 };
 use anyhow::{anyhow, ensure, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -16,7 +16,9 @@ pub struct Envelope {
 }
 pub fn random() -> Zeroizing<Vec<u8>> {
     let mut b = Zeroizing::new(vec![0; 32]);
-    OsRng.fill_bytes(&mut b);
+    SysRng
+        .try_fill_bytes(&mut b)
+        .expect("Operating system randomness unavailable");
     b
 }
 fn derive(secret: &[u8], salt: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
@@ -30,12 +32,14 @@ fn derive(secret: &[u8], salt: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
 pub fn wrap(master: &[u8], secret: &[u8], context: &str) -> Result<Envelope> {
     let salt = random();
     let mut nonce = [0; 12];
-    OsRng.fill_bytes(&mut nonce);
+    SysRng
+        .try_fill_bytes(&mut nonce)
+        .map_err(|_| anyhow!("Operating system randomness unavailable"))?;
     let key = derive(secret, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("Invalid key"))?;
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::from(nonce),
             Payload {
                 msg: master,
                 aad: context.as_bytes(),
@@ -55,11 +59,12 @@ pub fn unwrap(e: &Envelope, secret: &[u8], context: &str) -> Result<Zeroizing<Ve
         salt.len() == 32 && nonce.len() == 12 && e.ciphertext.len() == 96,
         "Invalid vault"
     );
+    let nonce = Nonce::try_from(nonce.as_slice()).map_err(|_| anyhow!("Invalid vault"))?;
     let key = derive(secret, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("Invalid key"))?;
     let plain = cipher
         .decrypt(
-            Nonce::from_slice(&nonce),
+            &nonce,
             Payload {
                 msg: &hex::decode(&e.ciphertext)?,
                 aad: context.as_bytes(),
@@ -72,6 +77,27 @@ pub fn unwrap(e: &Envelope, secret: &[u8], context: &str) -> Result<Zeroizing<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opens_envelope_created_with_previous_crypto_dependencies() {
+        // Generated with aes-gcm 0.10.3 and argon2 0.5.3 using the vault's KDF parameters.
+        let envelope = Envelope {
+            salt: "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f".into(),
+            nonce: "070707070707070707070707".into(),
+            ciphertext: "4f1e7ddce0b426e021e2412a80c129f8955fb2f682ddedfdb906267f65be1c2e35658cf0fc095f8e96c6aab61fff39b4".into(),
+        };
+        let expected: Vec<u8> = (0..32).collect();
+        assert_eq!(
+            *unwrap(
+                &envelope,
+                b"legacy compatibility password",
+                "vault:password"
+            )
+            .unwrap(),
+            expected
+        );
+        assert!(unwrap(&envelope, b"wrong password", "vault:password").is_err());
+        assert!(unwrap(&envelope, b"legacy compatibility password", "vault:pin").is_err());
+    }
     #[test]
     fn authentication_and_domain_separation() {
         let m = random();
