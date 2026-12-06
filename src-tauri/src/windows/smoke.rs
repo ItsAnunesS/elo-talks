@@ -35,6 +35,8 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
     let needle = b"synthetic-private-session-4381";
     std::fs::write(vault.mount.join("session.txt"), needle)?;
     crate::workspaces::Catalog::load(&vault.mount)?.save(&vault.mount)?;
+    crate::account_profiles::prepare(&vault.mount)?;
+    crate::account_profiles::temporary(&vault.mount)?;
     let opened = std::fs::File::open(vault.mount.join("session.txt"))?;
     ensure!(
         vault.unmount().is_err(),
@@ -45,7 +47,9 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         "A failed closure was reported as locked"
     );
     drop(opened);
-
+    // Exercise the real CEF shell with its cache and temporary files inside the mount.
+    shell(&vault.mount, runtime)?;
+    crate::account_profiles::cleanup_process_links(&vault.mount)?;
     vault.unmount()?;
     ensure!(!vault.mounted()?, "Vault remained mounted");
     ensure!(
@@ -88,9 +92,7 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
     vault.unmount()?;
     Ok(())
 }
-fn shell(root: &Path, runtime: &Path) -> Result<()> {
-    let profile = root.join("profile");
-    crate::storage::private_dir(&profile)?;
+fn shell(profile: &Path, runtime: &Path) -> Result<()> {
     let listener = crate::platform::Listener::bind(runtime)?;
     let finished = Arc::new(AtomicBool::new(false));
     let stop = finished.clone();
@@ -124,7 +126,7 @@ fn shell(root: &Path, runtime: &Path) -> Result<()> {
         }
     });
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    crate::ui::run_with_setup(runtime.to_owned(), profile, move |app| {
+    crate::ui::run_with_setup(runtime.to_owned(), profile.to_owned(), move |app| {
         use tauri::Manager;
         let view = app.get_webview("main").context("Shell webview missing")?;
         let handle = app.handle().clone();
@@ -183,7 +185,11 @@ pub fn run() -> Result<()> {
     std::env::set_var("TMP", root.join("cache"));
     match std::env::args().nth(1).as_deref() {
         Some("vault") => vault(&root.join("data"), &root.join("runtime")),
-        Some("shell") => shell(root, &root.join("runtime")),
+        Some("shell") => {
+            let profile = root.join("profile");
+            crate::storage::private_dir(&profile)?;
+            shell(&profile, &root.join("runtime"))
+        }
         _ => anyhow::bail!("Unknown synthetic Windows scenario"),
     }
 }

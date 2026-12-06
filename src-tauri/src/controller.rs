@@ -337,6 +337,17 @@ impl Controller {
         } else {
             self.runtime.join("locked-ui")
         };
+        #[cfg(windows)]
+        if profile == self.vault.mount {
+            // This one reparse point is the verified, owned Dokany mount.
+            ensure!(
+                self.vault.mounted()?,
+                "The encrypted profile is unavailable"
+            );
+        } else {
+            storage::private_dir(&profile)?;
+        }
+        #[cfg(target_os = "linux")]
         storage::private_dir(&profile)?;
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.arg("--ui").arg(&self.runtime).arg(&profile);

@@ -16,6 +16,9 @@ pub struct HardwareKey {
     pub envelope: Envelope,
 }
 #[cfg(target_os = "linux")]
+// Cargo otherwise attaches build-script libraries only to the sibling library target.
+#[link(name = "elo_fido", kind = "static")]
+#[link(name = "fido2")]
 extern "C" {
     fn elo_fido(
         enroll: i32,
