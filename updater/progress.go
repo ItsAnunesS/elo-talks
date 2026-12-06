@@ -24,6 +24,10 @@ func reportProgress(step string, downloaded, total int64) {
 	}
 	temporary := path + ".tmp"
 	if os.WriteFile(temporary, data, 0600) == nil {
+		if protectProgressFile(temporary) != nil {
+			_ = os.Remove(temporary)
+			return
+		}
 		if os.Rename(temporary, path) != nil {
 			_ = os.Remove(temporary)
 		}

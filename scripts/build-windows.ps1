@@ -25,7 +25,7 @@ Copy-Item 'target/release/elo_talks.dll' "$bundle\elo-talks.dll"
 # The official matching bootstrap supplies the sandbox broker to RunWinMain.
 Copy-Item "$env:CEF_PATH\bootstrap.exe" "$bundle\elo-talks.exe"
 foreach ($file in (Get-ChildItem $env:CEF_PATH -File)) {
-    if ($file.Extension -in @('.dll', '.pak', '.dat', '.bin')) { Copy-Item $file.FullName $bundle }
+    if ($file.Extension -in @('.dll', '.pak', '.dat', '.bin', '.json')) { Copy-Item $file.FullName $bundle }
 }
 Copy-Item "$env:CEF_PATH\locales" "$bundle\locales" -Recurse -Force
 Copy-Item 'src-tauri/icons/icon.ico' "$bundle\app.ico"

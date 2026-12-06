@@ -34,6 +34,8 @@ class WindowsPackagingTests(unittest.TestCase):
             "chrome_elf.dll",
             "icudtl.dat",
             "resources.pak",
+            "vk_swiftshader.dll",
+            "vk_swiftshader_icd.json",
             "elo-updater.exe",
             "elo-vault-host.exe",
             "elo-vault-control.exe",
@@ -62,8 +64,8 @@ class WindowsPackagingTests(unittest.TestCase):
             for item in package.findall(".//" + ns + "Component")
             if item.find(ns + "File") is not None
         }
-        self.assertEqual(len(components), 14)
-        self.assertEqual(len(set(components.values())), 14)
+        self.assertEqual(len(components), 16)
+        self.assertEqual(len(set(components.values())), 16)
         for guid in components.values():
             self.assertEqual(uuid.UUID(guid).version, 5)
         upgraded = self.generate("0.5.42")

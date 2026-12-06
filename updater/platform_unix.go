@@ -34,3 +34,5 @@ func replaceImage(image, target, dir string) error {
 }
 
 func stageImageName() string { return "new.AppImage" }
+
+func protectProgressFile(path string) error { return os.Chmod(path, 0600) }

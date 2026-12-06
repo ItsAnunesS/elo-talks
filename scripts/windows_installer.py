@@ -37,6 +37,8 @@ def generate(bundle, output, driver, version):
         "chrome_elf.dll",
         "icudtl.dat",
         "resources.pak",
+        "vk_swiftshader.dll",
+        "vk_swiftshader_icd.json",
         "elo-updater.exe",
         "elo-vault-host.exe",
         "elo-vault-control.exe",

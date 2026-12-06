@@ -19,7 +19,11 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'Visual C++
 if (-not (Get-Command perl.exe -ErrorAction SilentlyContinue)) { throw 'Perl is required to build the pinned OpenSSL source' }
 $env:PATH = (Join-Path $base 'nasm\nasm-2.16.03') + ';' + $env:PATH
 Run { nasm.exe -v }
-$stamp = (Get-FileHash 'scripts/prepare-windows-dependencies.py' -Algorithm SHA256).Hash + ':' + (Get-FileHash 'scripts/build-windows-helpers.ps1' -Algorithm SHA256).Hash
+$headerCheck = Join-Path $base 'dokan-header-check.cpp'
+'#include <dokan/dokan.h>' | Set-Content $headerCheck -Encoding ascii
+Run { cl.exe /nologo /Zs /TP "/I$base\dokan-include" $headerCheck }
+$inputs = Get-Content (Join-Path $base 'inputs.json') -Raw | ConvertFrom-Json
+$stamp = $inputs.'openssl-3.5.9.tar.gz'.sha256 + ':' + (Get-FileHash "$openssl\Configurations\10-main.conf" -Algorithm SHA256).Hash + ':' + $env:VCToolsVersion + ':VC-WIN64A,no-shared,no-tests'
 $stampFile = Join-Path $prefix 'elo-build-inputs.txt'
 $cacheValid = (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq $stamp)
 if (-not $cacheValid -or -not (Test-Path "$prefix\lib\libcrypto.lib")) {

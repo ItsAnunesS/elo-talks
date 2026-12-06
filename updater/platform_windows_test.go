@@ -3,10 +3,29 @@
 package main
 
 import (
+	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func assertPrivateProgress(t *testing.T, path string) {
+	t.Helper()
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := descriptor.Control()
+	access := descriptor.String()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 || strings.Count(access, "(") != 2 || !strings.Contains(access, "(A;;FA;;;"+user.User.Sid.String()+")") || !strings.Contains(access, "(A;;FA;;;SY)") {
+		t.Fatal("Progress must allow only this user and System", access, err)
+	}
+}
 
 func TestWindowsUpdateSelectsOnlyTheMSIAndNeverReplacesRunningFiles(t *testing.T) {
 	if imageName("v0.5.42") != "Elo.Talks_0.5.42_x64.msi" || stageImageName() != "new.msi" {

@@ -31,8 +31,5 @@ func TestDownloadProgressUsesActualBytes(t *testing.T) {
 	if result.Step != "downloading" || result.Downloaded != 10 || result.Total != 10 {
 		t.Fatal(result)
 	}
-	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
-		t.Fatal("Progress must be private")
-	}
+	assertPrivateProgress(t, path)
 }

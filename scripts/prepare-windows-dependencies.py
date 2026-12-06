@@ -221,6 +221,14 @@ def prepare():
     openssl = unpack("openssl-3.5.9.tar.gz", BASE / "openssl")
     sdk = unpack("dokan.zip", BASE / "dokan-sdk")
     dokan_source = unpack("dokany-source.tar.gz", BASE / "dokany")
+    include = BASE / "dokan-include"
+    (include / "dokan").mkdir(parents=True, exist_ok=True)
+    for header, directory in [
+        ("dokan.h", "dokan"),
+        ("fileinfo.h", "dokan"),
+        ("public.h", "sys"),
+    ]:
+        shutil.copyfile(dokan_source / directory / header, include / "dokan" / header)
     driver = fetch("Dokan_x64.msi")
     isolate_helper(source)
     configuration = openssl / "Configurations/10-main.conf"
@@ -247,8 +255,9 @@ def prepare():
         )
         text = text.replace(
             "C:\\Program Files\\Dokan\\Dokan Library-2.3.1\\include",
-            str(dokan_source / "dokan"),
+            str(include),
         )
+        text = text.replace(str(dokan_source / "dokan"), str(include))
         text = text.replace(
             "C:\\Program Files\\Dokan\\Dokan Library-2.3.1\\lib\\dokan2.lib",
             str(sdk / "x64/Release/dokan2.lib"),

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,11 +35,11 @@ func TestReleaseAssetOrigin(t *testing.T) {
 }
 func TestManifestBinding(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	line := hash + "  Elo Talks_0.1.20_amd64.AppImage\n"
+	line := hash + "  " + strings.Replace(imageName("0.1.20"), "Elo.Talks_", "Elo Talks_", 1) + "\n"
 	if got, err := digest([]byte(line), imageName("v0.1.20")); err != nil || got != hash {
 		t.Fatal(got, err)
 	}
-	for _, data := range []string{line + line, "bad  Elo Talks_0.1.20_amd64.AppImage", line} {
+	for _, data := range []string{line + line, "bad  " + imageName("0.1.20"), line} {
 		name := imageName("0.1.20")
 		if data == line {
 			name = imageName("0.1.21")
@@ -56,7 +57,9 @@ func TestRejectTamperingAndSymlinks(t *testing.T) {
 		t.Fatal("accepted tampering")
 	}
 	link := filepath.Join(dir, "link")
-	os.Symlink(image, link)
+	if err := os.Symlink(image, link); err != nil {
+		t.Fatal(err)
+	}
 	if regular(link) == nil {
 		t.Fatal("accepted symlink")
 	}
@@ -76,12 +79,12 @@ func TestUntrustedSignatureCannotReplaceInstalledImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(stage, "release.json"), []byte(`{"version":"0.1.99","asset":"Elo.Talks_0.1.99_amd64.AppImage"}`), 0600)
-	os.WriteFile(filepath.Join(stage, "new.AppImage"), []byte("attacker"), 0600)
-	os.WriteFile(filepath.Join(stage, "SHA256SUMS"), []byte(strings.Repeat("0", 64)+"  Elo Talks_0.1.99_amd64.AppImage\n"), 0600)
+	os.WriteFile(filepath.Join(stage, "release.json"), []byte(`{"version":"0.1.99","asset":"`+imageName("0.1.99")+`"}`), 0600)
+	os.WriteFile(filepath.Join(stage, stageImageName()), []byte("attacker"), 0600)
+	os.WriteFile(filepath.Join(stage, "SHA256SUMS"), []byte(strings.Repeat("0", 64)+"  "+imageName("0.1.99")+"\n"), 0600)
 	os.WriteFile(filepath.Join(stage, "SHA256SUMS.sigstore.json"), []byte(`{}`), 0600)
-	if install("0.1.1", target, stage) == nil {
-		t.Fatal("accepted untrusted update")
+	if err := install("0.1.1", target, stage); !errors.Is(err, errSignature) {
+		t.Fatal("expected rejection at signature verification", err)
 	}
 	current, _ := os.ReadFile(target)
 	if string(current) != "installed" {
