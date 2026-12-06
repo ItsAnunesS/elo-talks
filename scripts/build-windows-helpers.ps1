@@ -17,10 +17,12 @@ $developer = Join-Path $visualStudio 'Common7\Tools\Launch-VsDevShell.ps1'
 & $developer -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'Visual C++ developer environment unavailable' }
 if (-not (Get-Command perl.exe -ErrorAction SilentlyContinue)) { throw 'Perl is required to build the pinned OpenSSL source' }
+$env:PATH = (Join-Path $base 'nasm\nasm-2.16.03') + ';' + $env:PATH
+Run { nasm.exe -v }
 $stamp = (Get-FileHash 'scripts/prepare-windows-dependencies.py' -Algorithm SHA256).Hash + ':' + (Get-FileHash 'scripts/build-windows-helpers.ps1' -Algorithm SHA256).Hash
 $stampFile = Join-Path $prefix 'elo-build-inputs.txt'
-$matches = (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq $stamp)
-if (-not $matches -or -not (Test-Path "$prefix\lib\libcrypto.lib")) {
+$cacheValid = (Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq $stamp)
+if (-not $cacheValid -or -not (Test-Path "$prefix\lib\libcrypto.lib")) {
     if (Test-Path $prefix) { Remove-Item $prefix -Recurse -Force }
     Push-Location $openssl
     try {

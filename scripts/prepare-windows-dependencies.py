@@ -12,6 +12,10 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = ROOT / "target/windows-dependencies"
 INPUTS = {
+    "nasm-2.16.03-win64.zip": (
+        "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip",
+        "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6",
+    ),
     "cppcryptfs-src.tar.gz": (
         "https://codeload.github.com/bailey27/cppcryptfs/tar.gz/refs/tags/v1.4.5.2",
         "10b52ed604c440b4da24f376d4df4e76a7a942e03d3dbf805ea29b98bf208433",
@@ -202,6 +206,7 @@ const wchar_t* GetNamedPipeName(bool check_env)""",
 
 def prepare():
     BASE.mkdir(parents=True, exist_ok=True)
+    unpack("nasm-2.16.03-win64.zip", BASE / "nasm")
     source = unpack("cppcryptfs-src.tar.gz", BASE / "cppcryptfs")
     rapid = unpack("rapidjson-src.tar.gz", BASE / "rapidjson")
     openssl = unpack("openssl-3.5.9.tar.gz", BASE / "openssl")
