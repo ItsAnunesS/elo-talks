@@ -58,12 +58,18 @@ jobs:
         run: |
           python scripts/set-version.py $env:RELEASE_RUN_NUMBER
           if ($LASTEXITCODE -ne 0) { throw 'Version calculation failed' }
-      - name: Rust, updater and installer builds
+      - name: Rust and updater builds
         shell: pwsh
-        run: ./scripts/build-windows.ps1
-      - name: Synthetic vault, shell and installer acceptance
+        run: ./scripts/build-windows.ps1 -SkipPackaging
+      - name: Encrypted vault and sandboxed shell acceptance
         shell: pwsh
-        run: ./scripts/test-windows.ps1
+        run: ./scripts/test-windows.ps1 -Phase native
+      - name: MSI and EXE packaging
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: MSI and EXE installation acceptance
+        shell: pwsh
+        run: ./scripts/test-windows.ps1 -Phase installers
       - name: Keep Windows installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

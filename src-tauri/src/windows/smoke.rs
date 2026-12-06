@@ -83,12 +83,14 @@ fn vault(base: &Path, runtime: &Path) -> Result<()> {
         "Plaintext escaped the encrypted filesystem"
     );
     eprintln!("Synthetic Windows stage: remount persistence");
-    vault.unlock("password", "synthetic test password 4381", "")?;
+    vault
+        .unlock("password", "synthetic test password 4381", "")
+        .context("Remount unlock failed")?;
     ensure!(
         std::fs::read(vault.mount.join("session.txt"))? == needle,
         "Session did not survive a real remount"
     );
-    vault.unmount()?;
+    vault.unmount().context("Remount closure failed")?;
     let destination = base
         .parent()
         .context("Synthetic root unavailable")?

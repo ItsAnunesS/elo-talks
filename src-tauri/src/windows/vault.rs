@@ -27,6 +27,50 @@ fn helper(name: &str) -> Result<PathBuf> {
     );
     Ok(path)
 }
+fn read_output(
+    mut output: impl Read + Send + 'static,
+) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let result = output
+            .by_ref()
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    receiver
+}
+fn failure_reason(bytes: &[u8]) -> &'static str {
+    let units = Zeroizing::new(
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect::<Vec<_>>(),
+    );
+    let mut text = Zeroizing::new(String::from_utf16_lossy(&units));
+    text.make_ascii_lowercase();
+    // Return only fixed classifications. Helper errors may contain private paths.
+    for (needle, reason) in [
+        ("unable to open pipe", "host connection unavailable"),
+        ("unable to validate", "host identity validation failed"),
+        ("still in use", "filesystem still has open handles"),
+        ("mal-formed", "invalid host response"),
+        ("malformed", "invalid host response"),
+        ("password", "filesystem key rejected"),
+        ("unable to lock", "secure memory unavailable"),
+        ("not mounted", "mount not found"),
+        ("not found", "filesystem path unavailable"),
+    ] {
+        if text.contains(needle) {
+            return reason;
+        }
+    }
+    "operation rejected"
+}
 fn control(mount: &Path, args: &[OsString], password: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut command = Command::new(helper("elo-vault-control.exe")?);
     command.env("ELO_VAULT_NAMESPACE", namespace(mount));
@@ -40,7 +84,7 @@ fn control(mount: &Path, args: &[OsString], password: Option<&[u8]>) -> Result<V
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = super::platform::spawn(&mut command)?;
     if let Some(password) = password {
         child
@@ -51,20 +95,17 @@ fn control(mount: &Path, args: &[OsString], password: Option<&[u8]>) -> Result<V
     } else {
         child.stdin.take();
     }
-    let mut output = child
+    let output = child
         .stdout
         .take()
         .context("Vault control output unavailable")?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut bytes = vec![];
-        let result = output
-            .by_ref()
-            .take(65537)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
-        let _ = sender.send(result);
-    });
+    let receiver = read_output(output);
+    let errors = read_output(
+        child
+            .stderr
+            .take()
+            .context("Vault control error output unavailable")?,
+    );
     let started = Instant::now();
     while child.try_wait()?.is_none() {
         if started.elapsed() > Duration::from_secs(5) {
@@ -79,12 +120,24 @@ fn control(mount: &Path, args: &[OsString], password: Option<&[u8]>) -> Result<V
     }
     let status = child.wait()?;
     super::platform::finish_job(child.id());
+    let bytes = receiver.recv_timeout(Duration::from_secs(1))??;
+    let error = Zeroizing::new(errors.recv_timeout(Duration::from_secs(1))??);
+    ensure!(
+        bytes.len() <= 65536 && error.len() <= 65536,
+        "Invalid vault control response"
+    );
+    let operation = match args.first().and_then(|arg| arg.to_str()) {
+        Some("--list") => "list",
+        Some("--unmount") => "unmount",
+        Some("--mount") => "mount",
+        Some("--init") => "init",
+        Some("--exit") => "exit",
+        _ => "unknown",
+    };
     ensure!(
         status.success(),
-        "Encrypted filesystem control failed. Check that the Dokany driver is installed and retry."
+        "Encrypted filesystem control failed ({operation}, exit {:?}): {}. The vault was not reported locked.", status.code(), failure_reason(&error)
     );
-    let bytes = receiver.recv_timeout(Duration::from_secs(1))??;
-    ensure!(bytes.len() <= 65536, "Invalid vault control response");
     Ok(bytes)
 }
 fn listed(mount: &Path) -> Result<bool> {
@@ -283,4 +336,27 @@ pub fn worker(args: &[OsString]) -> Result<()> {
 fn namespace(mount: &Path) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(mount.as_os_str().as_encoded_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn helper_error_diagnostics_never_echo_private_paths_or_payloads() {
+        let encode = |text: &str| {
+            text.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            failure_reason(&encode(
+                r"Unable to open pipe. C:\private\synthetic-session"
+            )),
+            "host connection unavailable"
+        );
+        assert_eq!(
+            failure_reason(&encode("unknown synthetic-private-session payload")),
+            "operation rejected"
+        );
+    }
 }
