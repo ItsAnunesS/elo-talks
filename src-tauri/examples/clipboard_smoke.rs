@@ -324,7 +324,9 @@ fn main() {
                     assert_eq!(fixture::evaluate(&first,&format!("pastes[{}].files.map(file=>file.name)",expected-1)),serde_json::json!(["synthetic.png","synthetic.zip"]));
                 }
                 eprintln!("STAGE: adapter file drop");
-                first_transfer.drop_at(vec![image.clone(),archive], tauri::PhysicalPosition::new(100., 100.));
+                // A delivered paste event can precede the adapter's object cleanup.
+                // Wait for acceptance before asserting this separate drop delivery.
+                fixture::wait_for(|| first_transfer.drop_at(vec![image.clone(),archive.clone()], tauri::PhysicalPosition::new(100., 100.)));
                 fixture::wait_for(|| fixture::evaluate(&first,"drops.length") == 1);
                 assert_eq!(fixture::evaluate(&first,"drops[0].map(file=>file.name)"),serde_json::json!(["synthetic.png","synthetic.zip"]));
                 eprintln!("STAGE: native file drag and drop");
