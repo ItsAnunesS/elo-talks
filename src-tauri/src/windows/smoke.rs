@@ -171,6 +171,11 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
     crate::ui::run_with_setup(runtime.to_owned(), profile.to_owned(), move |app| {
         use tauri::Manager;
         let view = app.get_webview("main").context("Shell webview missing")?;
+        let native_window = app
+            .get_window("main")
+            .context("Shell window missing")?
+            .hwnd()?
+            .0 as usize;
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
@@ -199,6 +204,25 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
                     sandboxed_child_present()?,
                     "CEF did not start a child with a restricted integrity token"
                 );
+                use windows_sys::Win32::UI::WindowsAndMessaging::*;
+                for kind in [ICON_SMALL, ICON_BIG] {
+                    let mut icon = 0;
+                    let response = unsafe {
+                        SendMessageTimeoutW(
+                            native_window as _,
+                            WM_GETICON,
+                            kind as usize,
+                            0,
+                            SMTO_ABORTIFHUNG,
+                            2000,
+                            &mut icon,
+                        )
+                    };
+                    ensure!(
+                        response != 0 && icon != 0,
+                        "Shell window application icon missing"
+                    );
+                }
                 Ok(())
             })();
             let _ = sender.send(result);
@@ -214,6 +238,148 @@ fn shell(profile: &Path, runtime: &Path) -> Result<()> {
     })?;
     finished.store(true, Ordering::Relaxed);
     receiver.recv_timeout(Duration::from_secs(35))??;
+    Ok(())
+}
+fn launcher() -> Result<()> {
+    use crate::launcher_state::{Action, Display};
+    use std::sync::mpsc;
+    use windows_sys::Win32::{
+        Graphics::Gdi::*,
+        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+    };
+    let (result_sender, result_receiver) = mpsc::channel();
+    crate::launcher::run_with(move |input, output| {
+        std::thread::spawn(move || {
+            let result = (|| -> Result<()> {
+                let class = crate::windows::security::wide(format!(
+                    "EloTalksLauncher{}",
+                    std::process::id()
+                ));
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let window = loop {
+                    let window = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+                    if !window.is_null() && unsafe { IsWindowVisible(window) } != 0 {
+                        break window;
+                    }
+                    ensure!(
+                        Instant::now() < deadline,
+                        "Synthetic launcher did not appear"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                let display = |installing, attention, recovery, retry, fraction| Display {
+                    title: "Synthetic startup",
+                    text: "No account profiles are opened.".into(),
+                    installing,
+                    attention,
+                    recovery,
+                    retry,
+                    fraction,
+                };
+                output.send(display(true, false, false, false, None))?;
+                let quit = unsafe { GetDlgItem(window, 3) };
+                while unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(quit)
+                } != 0
+                {
+                    ensure!(
+                        Instant::now() < deadline,
+                        "Installation guard was not applied"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                unsafe {
+                    let mut response = 0;
+                    ensure!(
+                        SendMessageTimeoutW(
+                            window,
+                            WM_NULL,
+                            0,
+                            0,
+                            SMTO_ABORTIFHUNG,
+                            2000,
+                            &mut response
+                        ) != 0,
+                        "Startup window stopped responding"
+                    );
+                    for kind in [ICON_SMALL, ICON_BIG] {
+                        ensure!(
+                            SendMessageTimeoutW(
+                                window,
+                                WM_GETICON,
+                                kind as usize,
+                                0,
+                                SMTO_ABORTIFHUNG,
+                                2000,
+                                &mut response
+                            ) != 0
+                                && response != 0,
+                            "Startup icon unavailable"
+                        );
+                    }
+                    let dpi = GetDpiForWindow(window).max(96) as i32;
+                    let dc = GetDC(window);
+                    ensure!(!dc.is_null(), "Synthetic launcher painting unavailable");
+                    let background = GetPixel(dc, 10 * dpi / 96, 10 * dpi / 96);
+                    let card = GetPixel(dc, 30 * dpi / 96, 112 * dpi / 96);
+                    ReleaseDC(window, dc);
+                    ensure!(
+                        background != 0x00ffffff && card != 0x00ffffff && background != card,
+                        "Startup theme is blank or missing its status card"
+                    );
+                    PostMessageW(window, WM_CLOSE, 0, 0);
+                }
+                ensure!(
+                    matches!(
+                        input.recv_timeout(Duration::from_millis(300)),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ),
+                    "Installation was interrupted by a close request"
+                );
+                output.send(display(false, true, true, false, None))?;
+                let recover = unsafe { GetDlgItem(window, 2) };
+                while unsafe { IsWindowVisible(recover) } == 0 {
+                    ensure!(
+                        Instant::now() < deadline,
+                        "Vault recovery action did not appear"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                unsafe {
+                    PostMessageW(window, WM_COMMAND, 2, recover as isize);
+                }
+                ensure!(
+                    matches!(input.recv_timeout(Duration::from_secs(2))?, Action::Recover),
+                    "Recovery action was lost"
+                );
+                output.send(display(false, true, false, true, None))?;
+                let retry = unsafe { GetDlgItem(window, 1) };
+                while unsafe { IsWindowVisible(retry) } == 0 {
+                    ensure!(Instant::now() < deadline, "Retry action did not appear");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                unsafe {
+                    PostMessageW(window, WM_COMMAND, 1, retry as isize);
+                }
+                ensure!(
+                    matches!(input.recv_timeout(Duration::from_secs(2))?, Action::Retry),
+                    "Retry action was lost"
+                );
+                output.send(display(false, false, false, false, Some(0.42)))?;
+                unsafe {
+                    PostMessageW(window, WM_CLOSE, 0, 0);
+                }
+                ensure!(
+                    matches!(input.recv_timeout(Duration::from_secs(2))?, Action::Quit),
+                    "Quit action was lost"
+                );
+                Ok(())
+            })();
+            drop(output);
+            let _ = result_sender.send(result);
+        });
+    })?;
+    result_receiver.recv_timeout(Duration::from_secs(5))??;
     Ok(())
 }
 pub fn run() -> Result<()> {
@@ -257,6 +423,13 @@ pub fn run() -> Result<()> {
     std::env::set_var("TEMP", root.join("cache"));
     std::env::set_var("TMP", root.join("cache"));
     match std::env::args().nth(1).as_deref() {
+        Some("prerequisites") => {
+            let (output, _displays) = std::sync::mpsc::channel();
+            crate::windows::prerequisites::prepare(&output)?;
+            // A second launch must reuse the installed driver without elevation.
+            crate::windows::prerequisites::prepare(&output)
+        }
+        Some("launcher") => launcher(),
         Some("vault") => vault(&root.join("data"), &root.join("runtime")),
         Some("shell") => {
             let profile = root.join("profile");

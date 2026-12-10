@@ -109,6 +109,7 @@ pub(crate) fn winit_theme_to_tauri_theme(theme: winit::window::Theme) -> Theme {
   }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn tauri_resize_direction_to_winit(
   direction: tauri_runtime::ResizeDirection,
 ) -> winit::window::ResizeDirection {
@@ -1279,9 +1280,21 @@ impl<T: UserEvent> WinitCefApp<T> {
         #[cfg(windows)]
         appwindow.set_overlay_icon(_icon);
       }
-      WindowMessage::StartDragging => _ = window.drag_window(),
+      WindowMessage::StartDragging => {
+        #[cfg(target_os = "linux")]
+        appwindow.start_dragging();
+        #[cfg(not(target_os = "linux"))]
+        {
+          let _ = window.drag_window();
+        }
+      }
       WindowMessage::StartResizeDragging(direction) => {
-        let _ = window.drag_resize_window(tauri_resize_direction_to_winit(direction));
+        #[cfg(target_os = "linux")]
+        appwindow.start_resize_dragging(direction);
+        #[cfg(not(target_os = "linux"))]
+        {
+          let _ = window.drag_resize_window(tauri_resize_direction_to_winit(direction));
+        }
       }
       WindowMessage::SetSizeConstraints(constraints) => {
         // TODO: upstream individual width/height size constraints to winit.

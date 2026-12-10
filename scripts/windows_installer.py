@@ -9,10 +9,12 @@ import xml.etree.ElementTree as ET
 
 WIX = "http://wixtoolset.org/schemas/v4/wxs"
 BAL = WIX + "/bal"
+UI = WIX + "/ui"
 UPGRADE_CODE = "8396E30D-593C-46CA-9F6A-B9F188787F59"
 BUNDLE_CODE = "EF7239D8-8A62-4A3F-80C0-672893418489"
 ET.register_namespace("", WIX)
 ET.register_namespace("bal", BAL)
+ET.register_namespace("ui", UI)
 
 
 def element(parent, name, **attributes):
@@ -47,6 +49,7 @@ def generate(bundle, output, driver, version):
         "vcruntime140_1.dll",
         "msvcp140.dll",
         "app.ico",
+        "prerequisites/Dokan_x64.msi",
     ]
     if any(not (bundle / name).is_file() for name in required) or not driver.is_file():
         raise ValueError("Incomplete Windows application bundle or Dokany prerequisite")
@@ -56,6 +59,14 @@ def generate(bundle, output, driver, version):
         for path in entries
     ):
         raise ValueError("Linked or external paths cannot be packaged")
+    with driver.open("rb") as source, (bundle / "prerequisites/Dokan_x64.msi").open(
+        "rb"
+    ) as embedded:
+        if (
+            hashlib.file_digest(source, "sha256").digest()
+            != hashlib.file_digest(embedded, "sha256").digest()
+        ):
+            raise ValueError("Bundled and EXE filesystem prerequisites must match")
     files = sorted(
         path for path in entries if path.is_file() and path.suffix.lower() != ".pdb"
     )
@@ -79,23 +90,15 @@ def generate(bundle, output, driver, version):
     element(package, "MediaTemplate", EmbedCab="yes")
     element(package, "Icon", Id="AppIcon", SourceFile=str(bundle / "app.ico"))
     element(package, "Property", Id="ARPPRODUCTICON", Value="AppIcon")
-    prerequisite = element(package, "Property", Id="DOKAN2_DRIVER")
-    element(
-        prerequisite,
-        "RegistrySearch",
-        Id="DokanService",
-        Root="HKLM",
-        Key="SYSTEM\\CurrentControlSet\\Services\\dokan2",
-        Name="ImagePath",
-        Type="raw",
-        Bitness="always64",
-    )
-    element(
-        package,
-        "Launch",
-        Condition="Installed OR DOKAN2_DRIVER",
-        Message="Install Dokany 2 first, or use the Elo Talks setup EXE which includes it.",
-    )
+    ET.SubElement(package, "{" + UI + "}WixUI", {"Id": "WixUI_Minimal"})
+    for name, filename in {
+        "WixUIDialogBmp": "dialog.png",
+        "WixUIBannerBmp": "banner.png",
+        "WixUILicenseRtf": "license.rtf",
+    }.items():
+        element(
+            package, "WixVariable", Id=name, Value=str(output / "branding" / filename)
+        )
     local = element(package, "StandardDirectory", Id="LocalAppDataFolder")
     programs = element(local, "Directory", Id="UserPrograms", Name="Programs")
     install = element(programs, "Directory", Id="INSTALLFOLDER", Name="Elo Talks")
@@ -157,6 +160,20 @@ def generate(bundle, output, driver, version):
         Key="System.AppUserModel.ID",
         Value="dev.anuness.elotalks",
     )
+    # Windows resolves notification branding through the same explicit identity.
+    for name, value in {
+        "DisplayName": "Elo Talks",
+        "IconUri": "[INSTALLFOLDER]app.ico",
+    }.items():
+        element(
+            component,
+            "RegistryValue",
+            Root="HKCU",
+            Key="Software\\Classes\\AppUserModelId\\dev.anuness.elotalks",
+            Name=name,
+            Type="expandable",
+            Value=value,
+        )
     element(component, "RemoveFolder", Id="RemoveMenu", On="uninstall")
     for directory_id in [
         "INSTALLFOLDER",
@@ -180,7 +197,18 @@ def generate(bundle, output, driver, version):
         KeyPath="yes",
     )
     element(feature, "ComponentRef", Id="Shortcut")
-    output.mkdir(parents=True, exist_ok=True)
+    branding = output / "branding"
+    branding.mkdir(parents=True, exist_ok=True)
+    license_text = (Path(__file__).resolve().parents[1] / "LICENSE").read_text(
+        encoding="utf-8"
+    )
+    escaped = license_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+    (branding / "license.rtf").write_text(
+        "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Segoe UI;}}\\f0\\fs18 "
+        + escaped.replace("\n", "\\par\n")
+        + "}",
+        encoding="utf-8",
+    )
     ET.indent(root)
     ET.ElementTree(root).write(
         output / "Package.wxs", encoding="utf-8", xml_declaration=True
@@ -193,12 +221,18 @@ def generate(bundle, output, driver, version):
         Manufacturer="AnunesS",
         Version=version,
         UpgradeCode=BUNDLE_CODE,
+        IconSourceFile=str(bundle / "app.ico"),
     )
     bootstrapper = element(bundle_element, "BootstrapperApplication")
     ET.SubElement(
         bootstrapper,
         "{" + BAL + "}WixStandardBootstrapperApplication",
-        {"LicenseUrl": "", "Theme": "hyperlinkLicense"},
+        {
+            "Theme": "rtfLargeLicense",
+            "ShowVersion": "yes",
+            "LicenseFile": str(output / "branding/license.rtf"),
+            "LogoFile": str(output / "branding/logo.png"),
+        },
     )
     chain = element(bundle_element, "Chain")
     element(

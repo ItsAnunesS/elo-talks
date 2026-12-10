@@ -16,3 +16,5 @@ pub fn run() -> Result<()> {
 }
 pub mod images;
 pub mod ui;
+
+pub(crate) mod prerequisites;

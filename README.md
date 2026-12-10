@@ -135,9 +135,15 @@ structure and permissions only. WhatsApp sessions remain in the local encrypted
 vault; changing computers still requires linking WhatsApp or explicitly restoring
 an encrypted backup. No Pegasus backend or separate Windows service is involved.
 
-- The setup EXE includes the pinned Dokany 2 filesystem driver. Installing that
-  prerequisite can require administrator consent. The Elo Talks MSI installs for
-  the current user; using it separately requires Dokany 2 to be installed first.
+- Both installers include the pinned official Dokany 2 filesystem driver offline.
+  The EXE prepares it during setup; the per-user MSI prepares it automatically on
+  first launch if it is missing. Driver installation can require administrator
+  consent. No separate download is needed, and uninstalling Elo Talks retains this
+  shared system driver. A requested Windows restart may still be necessary.
+- EXE and MSI setup use Elo Talks artwork and the actual project license. The
+  native startup window uses the app's dark appearance, embedded logo, Segoe UI
+  fonts and DPI-scaled controls. Driver setup and update work run off the UI thread;
+  failures offer retry or quit, and installation blocks voluntary shutdown.
 - CEF runs through its matching official bootstrap executable and the application
   DLL. Both browser initialization and subprocess execution receive the bootstrap's
   sandbox broker. A missing broker is an error, never a request to disable sandboxing.
@@ -145,6 +151,10 @@ an encrypted backup. No Pegasus backend or separate Windows service is involved.
   Its pipe, mutex and registry namespaces are isolated per vault. Keys enter through
   stdin and an authenticated helper pipe, never process arguments. Busy mounts must
   remain in recovery until open handles close; forced unmount is disabled.
+- The bootstrap EXE, installer and Start menu shortcut use the Elo Talks icon.
+  The installer registers the same app identity, display name and local icon for
+  Windows notifications. Branding replaces only the bootstrap icon resources;
+  executable code is compared before and after, and signed inputs are rejected.
 - PIN protection uses current-user DPAPI. Master-password unlock remains available.
   Hardware-key unlock is not implemented on Windows; imported key envelopes remain
   preserved for Linux. Configure a new local PIN after restoring on another computer.
@@ -164,7 +174,8 @@ Authenticode signing; no Windows signing certificate is configured in this repos
 Windows validation uses synthetic accounts and a fresh temporary profile on the
 GitHub runner. It checks ciphertext/remount persistence, refusal to detach busy
 mounts, backup restoration, native shell startup with a restricted CEF child token,
-and MSI/EXE install/uninstall. It does not open installed user sessions. Actual
+offline driver preparation, launcher responsiveness/recovery controls and MSI/EXE
+install/uninstall. It does not open installed user sessions. Actual
 WhatsApp linking, device permissions, desktop notification delivery, sleep/resume
 and upgrading a real installation still need acceptance on the target Windows PC.
 

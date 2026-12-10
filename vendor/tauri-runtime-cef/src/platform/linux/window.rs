@@ -258,6 +258,29 @@ impl AppWindow {
     set_wm_state(self.xid(), visible, "_NET_WM_STATE_STICKY", None);
   }
 
+  pub(crate) fn start_dragging(&self) {
+    if !super::utils::start_move_resize(self.xid(), 8) {
+      log::debug!("window move requires an active primary-button press");
+    }
+  }
+
+  pub(crate) fn start_resize_dragging(&self, direction: tauri_runtime::ResizeDirection) {
+    use tauri_runtime::ResizeDirection::*;
+    let direction = match direction {
+      NorthWest => 0,
+      North => 1,
+      NorthEast => 2,
+      East => 3,
+      SouthEast => 4,
+      South => 5,
+      SouthWest => 6,
+      West => 7,
+    };
+    if !super::utils::start_move_resize(self.xid(), direction) {
+      log::debug!("window resize requires an active primary-button press");
+    }
+  }
+
   pub(crate) fn set_progress_bar(&self, state: ProgressBarState) {
     taskbar::set_progress_bar(state);
   }

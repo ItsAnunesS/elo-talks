@@ -25,11 +25,15 @@ $bundle = (Resolve-Path 'target/windows-bundle').Path
 Copy-Item 'target/release/elo_talks.dll' "$bundle\elo-talks.dll"
 # The official matching bootstrap supplies the sandbox broker to RunWinMain.
 Copy-Item "$env:CEF_PATH\bootstrap.exe" "$bundle\elo-talks.exe"
+Run { python scripts/windows_icon.py --executable "$bundle\elo-talks.exe" --icon src-tauri/icons/icon.ico }
 foreach ($file in (Get-ChildItem $env:CEF_PATH -File)) {
     if ($file.Extension -in @('.dll', '.pak', '.dat', '.bin', '.json')) { Copy-Item $file.FullName $bundle }
 }
 Copy-Item "$env:CEF_PATH\locales" "$bundle\locales" -Recurse -Force
 Copy-Item 'src-tauri/icons/icon.ico' "$bundle\app.ico"
+# The standalone MSI carries the same offline prerequisite as the EXE chain.
+New-Item "$bundle\prerequisites" -ItemType Directory -Force | Out-Null
+Copy-Item 'target/windows-dependencies/Dokan_x64.msi' "$bundle\prerequisites\Dokan_x64.msi"
 Copy-Item "$env:CEF_PATH\LICENSE.txt" "$bundle\licenses\cef-LICENSE.txt"
 Copy-Item "$env:CEF_PATH\CREDITS.html" "$bundle\licenses\cef-CREDITS.html"
 Copy-Item 'LICENSE' "$bundle\licenses\Elo-Talks-LICENSE"
@@ -46,5 +50,6 @@ Copy-Item "$bundle\*" $smoke -Recurse -Force
 Remove-Item "$smoke\elo-talks.dll", "$smoke\elo-talks.exe"
 Copy-Item 'target/release/examples/windows_smoke.dll' "$smoke\windows_smoke.dll"
 Copy-Item "$env:CEF_PATH\bootstrapc.exe" "$smoke\windows_smoke.exe"
+Run { python scripts/windows_icon.py --executable "$smoke\windows_smoke.exe" --icon src-tauri/icons/icon.ico }
 # Driver and native checks run only in the separate disposable-runner validation step.
 if (-not $SkipPackaging) { & "$PSScriptRoot/package-windows.ps1" }

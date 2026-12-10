@@ -2180,6 +2180,53 @@ pub(crate) const INITIAL_LOAD_URL: &str = concat!(
 type PendingInitialUrl = Arc<Mutex<Option<String>>>;
 pub(crate) type PendingInitialLoads = Arc<Mutex<HashMap<i32, (Browser, PendingInitialUrl)>>>;
 
+fn dispatch_dev_tools_protocol(
+  handlers: &Mutex<Vec<Arc<DevToolsProtocolHandler>>>,
+  protocol: DevToolsProtocol,
+) {
+  // Observers can re-enter CEF or register another observer. Release the
+  // registry before application callbacks; new observers start next delivery.
+  let snapshot = match handlers.lock() {
+    Ok(handlers) => handlers.clone(),
+    Err(_) => return,
+  };
+  for handler in snapshot {
+    handler(protocol.clone());
+  }
+}
+
+#[cfg(test)]
+mod devtools_dispatch_tests {
+  use super::*;
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  #[test]
+  fn observer_can_register_during_delivery_without_locking_the_ui() {
+    let handlers = Arc::new(Mutex::new(Vec::<Arc<DevToolsProtocolHandler>>::new()));
+    let registry = Arc::downgrade(&handlers);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    handlers.lock().unwrap().push(Arc::new(move |_| {
+      let registry = registry.upgrade().unwrap();
+      let mut handlers = registry
+        .try_lock()
+        .expect("callbacks must not run under the observer registry lock");
+      let counter = counter.clone();
+      handlers.push(Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+      }));
+    }));
+    dispatch_dev_tools_protocol(&handlers, DevToolsProtocol::Message(vec![]));
+    assert_eq!(
+      calls.load(Ordering::SeqCst),
+      0,
+      "new observers start on the next delivery"
+    );
+    dispatch_dev_tools_protocol(&handlers, DevToolsProtocol::Message(vec![]));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+  }
+}
+
 cef::wrap_dev_tools_message_observer! {
   struct TauriDevToolsProtocolObserver {
     handlers: Arc<Mutex<Vec<Arc<DevToolsProtocolHandler>>>>,
@@ -2195,11 +2242,7 @@ cef::wrap_dev_tools_message_observer! {
     ) -> std::os::raw::c_int {
       if let Some(message) = message {
         let protocol = DevToolsProtocol::Message(message.to_vec());
-        if let Ok(handlers) = self.handlers.lock() {
-          for handler in handlers.iter() {
-            handler(protocol.clone());
-          }
-        }
+        dispatch_dev_tools_protocol(&self.handlers, protocol);
       }
       0
     }
@@ -2227,11 +2270,7 @@ cef::wrap_dev_tools_message_observer! {
         success: success != 0,
         result: result.map(|r| r.to_vec()).unwrap_or_default(),
       };
-      if let Ok(handlers) = self.handlers.lock() {
-        for handler in handlers.iter() {
-          handler(protocol.clone());
-        }
-      }
+      dispatch_dev_tools_protocol(&self.handlers, protocol);
     }
 
     fn on_dev_tools_event(
@@ -2248,11 +2287,7 @@ cef::wrap_dev_tools_message_observer! {
         method: method.map(|m| format!("{m}")).unwrap_or_default(),
         params: params.map(|p| p.to_vec()).unwrap_or_default(),
       };
-      if let Ok(handlers) = self.handlers.lock() {
-        for handler in handlers.iter() {
-          handler(protocol.clone());
-        }
-      }
+      dispatch_dev_tools_protocol(&self.handlers, protocol);
     }
   }
 }

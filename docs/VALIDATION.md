@@ -2,6 +2,110 @@
 
 This document distinguishes completed checks from outstanding acceptance criteria. A successful build does not certify WhatsApp compatibility or package security.
 
+## Window movement and shared startup responsiveness - 2026-12-10
+
+The reported Linux symptom was clarified as a responsive password screen whose
+window cannot be dragged after suspend. The GTK backend's drag/resize path needs
+its own recorded pointer device and button press. Embedded CEF views are foreign
+X11 children, so GTK does not receive those clicks; the runtime previously ignored
+the resulting move/resize failure. Linux now queries the held primary button on
+CEF's X11 connection, releases that connection's implicit pointer grab and hands
+movement/resizing to the window manager with `_NET_WM_MOVERESIZE`. Other platform
+implementations are unchanged. No session-lock protection or vault closure rule
+was relaxed.
+
+A native test under isolated Xvfb verified that a foreign-child click owns the
+pointer grab, the move request releases it for the window manager, the request
+identifies the intended window and pointer coordinates, and no move starts without
+a held button. Run it explicitly with an isolated display:
+
+```sh
+CEF_PATH=target/cef-runtime xvfb-run -a env ELO_TEST_X11=1 \
+  cargo test -p tauri-runtime-cef --lib foreign_child_click --locked -- --ignored
+```
+
+A separate shared-runtime regression reproduced observer callbacks executing under
+the registry mutex. The new bounded probe failed before the fix with `WouldBlock`.
+Callbacks now receive a snapshot after the mutex is released, so registration can
+proceed without that lock inversion. Account synchronization also runs on a blocking
+worker, serialized independently of callback locks, instead of making controller
+RPC/browser creation wait inside a synchronous invoke callback. The production
+shell fixture now checks native event processing while a synthetic controller is
+stalled.
+
+Docker validation passed 84 application unit tests (four existing integration
+cases ignored), 103 runtime unit tests and the explicit Xvfb movement test. Linux
+all-target and Windows library/tests/smoke cross-Clippy passed. The updated Linux
+shell fixture and Windows DLL/smoke DLL built successfully. The latter retained
+only the SDK's missing debug-symbol linker warnings.
+
+The full CEF shell fixture could not run here: the non-root isolated attempt
+aborted because the CEF SUID sandbox helper is not configured in this Docker
+environment. Sandbox requirements were preserved. Actual window-manager movement
+after sleep/recreation, the new delayed-controller shell scenario and Windows
+startup acceptance remain pending on compatible isolated desktops/CI. The Windows
+startup hang has not been reproduced and is not claimed resolved. All changes are
+local; no installed profiles, vaults or real accounts were accessed.
+
+## Windows installers, startup and identity - 2026-12-09
+
+Source inspection found that the copied official CEF bootstrap retained its own
+icon resources, the native startup window did not select an icon, the main window
+did not explicitly apply the app icon, notification branding had no AppUserModelId
+registry values, and the EXE installer bundle had no IconSourceFile. The MSI's
+existing ARPPRODUCTICON and shortcut icon were already configured.
+
+Packaging now replaces the pinned bootstrap's application icon group using Win32
+resource APIs. It reads back every image resource, compares executable section
+digests, preserves the application manifest and rejects Authenticode-signed inputs.
+It does not rebuild or replace the CEF broker, entry point or executable code. The resulting EXE is covered by the
+normal release checksums and Sigstore manifest. The installer bundle also uses
+the app icon. Per-user notification display name and IconUri are installed under
+the existing app identity, owned by the MSI and removed with it. Main and startup
+windows explicitly select their application icons.
+
+Docker validation passed 33 Python tests, including ICO conversion, malformed
+input and signed-PE rejection, and installer branding/identity regressions. Windows
+cross-Clippy passed for the library, tests and smoke example, including the native
+window-icon assertion. Cross-building the Windows application DLL and smoke DLL
+also passed; the linker reported only missing SDK debug-symbol warnings (LNK4099).
+Rust/Python formatting and PowerShell syntax checks passed.
+The Windows build now verifies resource readback and unchanged code, and
+disposable-runner installation acceptance checks
+the installed notification branding. The synthetic shell also requires both small
+and large native window icons.
+
+Both installer formats now include the same offline Dokany MSI. The EXE retains
+its official prerequisite chain; the per-user MSI no longer requires a separate
+installation. On first launch, a background worker detects the driver and, if
+missing, verifies the included package against the pinned SHA-256, holds the file
+against writes/deletion, and invokes the system msiexec with administrator consent.
+Rejected or failed setup cannot continue to update verification or the account UI.
+The shared driver is retained when Elo Talks is uninstalled.
+
+EXE setup uses the app logo and real license; MSI setup uses branded welcome and
+banner artwork generated from the existing ICO with Windows System.Drawing.
+The native launcher now paints the dark background and status card, uses an
+embedded multi-resolution logo, Segoe UI fonts, DPI-scaled layouts, keyboard focus
+and visible retry/recovery controls. Status messages are coalesced in bounded
+batches without retaining mutable state across reentrant UI calls. Driver setup,
+RPC and installation waits stay off the UI thread. The white appearance was traced
+to the old unstyled native controls; the reported Windows ghost/hung window has
+not been reproduced locally, so its root cause is not established by this change.
+
+The disposable Windows acceptance script now exercises the actual offline driver
+preparation before vault tests, and a synthetic launcher checks painting, small
+and large icons, responsiveness, retry/recovery and installation close protection.
+Installer acceptance checks the included driver hash and notification identity.
+Two injected Rust unit tests cover failed preparation, retry/quit and the success
+gate without installing a real driver. These Windows runtime tests are added but
+have not been executed in this Linux environment.
+
+Actual Win32 resource editing, clean EXE/MSI installation, UAC/reboot handling,
+visual acceptance at normal/high DPI, notification display and tray/taskbar/Alt+Tab
+appearance still require the Windows workflow and an authorized Windows test
+installation. No installed application or real account was opened.
+
 ## Dependency refresh for the planned 0.6 series - 2026-12-06
 
 The production dependency graph and build inputs were checked against upstream

@@ -87,6 +87,12 @@ fn main() {
     let listener = UnixListener::bind(root.path().join("control.sock")).unwrap();
     let accounts_enabled = Arc::new(AtomicBool::new(false));
     let server_accounts = accounts_enabled.clone();
+    let stall_controller = Arc::new(AtomicBool::new(false));
+    let controller_waiting = Arc::new(AtomicBool::new(false));
+    let release_controller = Arc::new(AtomicBool::new(false));
+    let stall = stall_controller.clone();
+    let waiting = controller_waiting.clone();
+    let release = release_controller.clone();
     let status_seen = Arc::new(AtomicBool::new(false));
     let server_status = status_seen.clone();
     std::thread::spawn(move || {
@@ -96,6 +102,15 @@ fn main() {
                 serde_json::from_slice(&ipc::receive_frame(&mut socket).unwrap()).unwrap();
             let result = match request.op.as_str() {
                 "status" => {
+                    if stall.swap(false, Ordering::SeqCst) {
+                        waiting.store(true, Ordering::SeqCst);
+                        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                        while !release.load(Ordering::SeqCst)
+                            && std::time::Instant::now() < deadline
+                        {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
                     server_status.store(true, Ordering::SeqCst);
                     let enabled = server_accounts.load(Ordering::SeqCst);
                     let accounts = if enabled {
@@ -184,7 +199,15 @@ fn main() {
             }
             eprintln!("Synthetic stage: create accounts through production command");
             accounts_enabled.store(true, Ordering::SeqCst);
+            stall_controller.store(true, Ordering::SeqCst);
             fixture::evaluate(&shell, "window.accountsCreated=false;window.__TAURI__.core.invoke('sync_accounts').then(()=>window.accountsCreated=true).catch(()=>window.accountsCreated='failed');true");
+            fixture::wait_for(|| controller_waiting.load(Ordering::SeqCst));
+            // A slow controller must not prevent the native UI from handling events.
+            let (pulse, received) = std::sync::mpsc::sync_channel(1);
+            handle.run_on_main_thread(move || { let _ = pulse.try_send(()); }).unwrap();
+            let responsive = received.recv_timeout(Duration::from_millis(500));
+            release_controller.store(true, Ordering::SeqCst);
+            responsive.expect("account synchronization blocked the native event loop");
             fixture::wait_for(|| fixture::evaluate(&shell,"window.accountsCreated") == true);
             assert!(handle.get_webview("account-11111111-1111-4111-8111-111111111111").is_some());
             assert!(handle.get_webview("account-22222222-2222-4222-8222-222222222222").is_some());

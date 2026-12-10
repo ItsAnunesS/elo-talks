@@ -20,6 +20,7 @@ struct UiState {
     profile: PathBuf,
     activity: mpsc::SyncSender<()>,
     prepare_account: std::sync::Arc<AccountPreparation>,
+    account_sync: std::sync::Mutex<()>,
     attachments: std::sync::Mutex<
         std::collections::BTreeMap<String, std::sync::Arc<crate::account_attachments::Attachments>>,
     >,
@@ -338,13 +339,29 @@ async fn test_notification(webview: tauri::Webview, app: tauri::AppHandle) -> Re
 }
 
 #[tauri::command]
-fn sync_accounts(
+async fn sync_accounts(
     account_id: Option<String>,
     webview: tauri::Webview,
     app: tauri::AppHandle,
-    state: tauri::State<'_, UiState>,
+) -> Result<(), String> {
+    // Controller requests and browser creation may wait for other processes or
+    // the native event loop. Never run either in a synchronous invoke callback.
+    tauri::async_runtime::spawn_blocking(move || sync_accounts_blocking(account_id, webview, app))
+        .await
+        .map_err(|_| "Could not prepare accounts".to_string())?
+}
+fn sync_accounts_blocking(
+    account_id: Option<String>,
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     local(&webview)?;
+    let state = app.state::<UiState>();
+    // Serialize account creation on workers, without holding a lock used by CEF callbacks.
+    let _sync = state
+        .account_sync
+        .lock()
+        .map_err(|_| "Account preparation failed")?;
     let status = ipc::rpc(
         &state.runtime,
         Request {
@@ -662,6 +679,7 @@ pub fn run_with_account_setup(
             profile: profile.clone(),
             activity,
             prepare_account: std::sync::Arc::new(prepare_account),
+            account_sync: Default::default(),
             permissions: Default::default(),
             attachments: Default::default(),
         })
